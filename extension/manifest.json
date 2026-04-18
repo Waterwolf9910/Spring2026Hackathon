@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "GambleSlop for Reddit",
+  "version": "0.1.0",
+  "description": "A satirical Reddit extension that interrupts doomscrolling with casino mini-games.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.reddit.com/*", "https://reddit.com/*"],
+  "action": {
+    "default_title": "GambleSlop",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.reddit.com/*", "https://reddit.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["content.css", "assets/slots/*"],
+      "matches": ["https://www.reddit.com/*", "https://reddit.com/*"]
+    }
+  ]
+}

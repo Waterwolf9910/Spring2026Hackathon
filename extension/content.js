@@ -1,0 +1,1301 @@
+(async function () {
+  if (!location.hostname.endsWith("reddit.com")) {
+    return;
+  }
+
+  const STORAGE_KEYS = {
+    settings: "gambleSlopRedditSettings",
+    state: "gambleSlopRedditState"
+  };
+
+  const DEFAULT_SETTINGS = {
+    enabled: true,
+    minInterval: 3,
+    maxInterval: 5
+  };
+
+  const DEFAULT_STATE = {
+    chips: 1200,
+    postsConsumed: 0,
+    interruptions: 0,
+    currentStreak: 0,
+    highestStreak: 0,
+    attentionDebt: 0,
+    houseEdge: 88,
+    nextInterruptionCountdown: null
+  };
+
+  const slotSymbols = [
+    { id: "up", label: "UP", assetUrl: chrome.runtime.getURL("assets/slots/up.png") },
+    { id: "gold", label: "GOLD", assetUrl: chrome.runtime.getURL("assets/slots/gold.png") },
+    { id: "mod", label: "MOD", assetUrl: chrome.runtime.getURL("assets/slots/mod.png") },
+    { id: "karma", label: "KARMA", assetUrl: chrome.runtime.getURL("assets/slots/karma.png") },
+    { id: "snoo", label: "SNOO", assetUrl: chrome.runtime.getURL("assets/slots/snoo.png") },
+    { id: "cope", label: "COPE", assetUrl: chrome.runtime.getURL("assets/slots/cope.png") }
+  ];
+  const slotSymbolById = new Map(slotSymbols.map((symbol) => [symbol.id, symbol]));
+  const rouletteSegments = [
+    { color: "red", label: "14" },
+    { color: "black", label: "9" },
+    { color: "red", label: "2" },
+    { color: "black", label: "13" },
+    { color: "green", label: "0" },
+    { color: "red", label: "6" },
+    { color: "black", label: "11" },
+    { color: "red", label: "4" },
+    { color: "black", label: "15" },
+    { color: "green", label: "00" },
+    { color: "red", label: "8" },
+    { color: "black", label: "1" },
+    { color: "red", label: "10" },
+    { color: "black", label: "3" },
+    { color: "red", label: "12" }
+  ];
+  const cardRanks = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+  const cardSuits = ["&hearts;", "&diams;", "&clubs;", "&spades;"];
+  const selectors = [
+    "shreddit-post",
+    "article[data-testid='post-container']",
+    "faceplate-tracker[noun='post']"
+  ];
+
+  let settings = DEFAULT_SETTINGS;
+  let state = DEFAULT_STATE;
+  let ui = null;
+  let saveTimer = null;
+  let toastTimer = null;
+  let currentUrl = location.href;
+  let mutationObserver = null;
+  let routeTimer = null;
+  let themeObserver = null;
+  let themeTimer = null;
+  let audioReady = false;
+  let audioContext = null;
+  let currentGame = null;
+  let rouletteChoice = null;
+  let currentBlackjack = null;
+  let overlayOpen = false;
+  let currentTheme = "light";
+  const observedPosts = new WeakSet();
+  const seenPostIds = new Set();
+
+  const postObserver = new IntersectionObserver(handlePostVisibility, {
+    root: null,
+    threshold: 0.62
+  });
+
+  await bootstrap();
+
+  async function bootstrap() {
+    const stored = await storageGet({
+      [STORAGE_KEYS.settings]: DEFAULT_SETTINGS,
+      [STORAGE_KEYS.state]: DEFAULT_STATE
+    });
+
+    settings = normalizeSettings(stored[STORAGE_KEYS.settings]);
+    state = normalizeState(stored[STORAGE_KEYS.state]);
+    if (!Number.isFinite(state.nextInterruptionCountdown)) {
+      state.nextInterruptionCountdown = randomInterval();
+    }
+
+    buildUi();
+    applyTheme(detectTheme());
+    updateUi();
+    bindEvents();
+    scanPosts();
+    installObservers();
+    queueStateSave();
+  }
+
+  function buildUi() {
+    const host = document.createElement("div");
+    host.id = "gamble-slop-extension-root";
+    document.documentElement.appendChild(host);
+
+    const shadowRoot = host.attachShadow({ mode: "open" });
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = chrome.runtime.getURL("content.css");
+
+    const shell = document.createElement("div");
+    shell.className = "gs-shell";
+    shell.innerHTML = `
+      <button class="gs-launcher" id="gsLauncher" type="button">
+        <span class="gs-launcher-title">
+          <span>CasinoMod</span>
+          <span class="gs-launcher-dot"></span>
+        </span>
+        <span class="gs-launcher-meta" id="gsLauncherMeta"></span>
+      </button>
+
+      <div class="gs-toast" id="gsToast" aria-live="polite"></div>
+
+      <div class="gs-overlay gs-hidden" id="gsOverlay" aria-hidden="true">
+        <section class="gs-modal">
+          <div class="gs-modal-head">
+            <div>
+              <p class="gs-label">Reddit Engagement Checkpoint</p>
+              <h2 id="gsOverlayTitle">CasinoMod Has Intervened</h2>
+            </div>
+            <div class="gs-chipbox">
+              <span>Karma Chips</span>
+              <strong id="gsOverlayChips">1200</strong>
+            </div>
+          </div>
+
+          <p class="gs-copy" id="gsOverlayCopy"></p>
+
+          <div class="gs-status-bar">
+            <span class="gs-stats-pill" id="gsPostsPill"></span>
+            <span class="gs-stats-pill" id="gsStreakPill"></span>
+            <span class="gs-stats-pill" id="gsHousePill"></span>
+          </div>
+
+          <section class="gs-game-shell" id="gsGameMount"></section>
+
+          <div class="gs-modal-footer">
+            <p id="gsOverlayStatus">The thread is locked until you play.</p>
+            <button class="gs-primary gs-hidden" id="gsContinueButton" type="button">Return To Reddit</button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    shadowRoot.appendChild(stylesheet);
+    shadowRoot.appendChild(shell);
+
+    ui = {
+      host,
+      shadowRoot,
+      launcher: shadowRoot.getElementById("gsLauncher"),
+      launcherMeta: shadowRoot.getElementById("gsLauncherMeta"),
+      toast: shadowRoot.getElementById("gsToast"),
+      overlay: shadowRoot.getElementById("gsOverlay"),
+      overlayTitle: shadowRoot.getElementById("gsOverlayTitle"),
+      overlayCopy: shadowRoot.getElementById("gsOverlayCopy"),
+      overlayStatus: shadowRoot.getElementById("gsOverlayStatus"),
+      overlayChips: shadowRoot.getElementById("gsOverlayChips"),
+      postsPill: shadowRoot.getElementById("gsPostsPill"),
+      streakPill: shadowRoot.getElementById("gsStreakPill"),
+      housePill: shadowRoot.getElementById("gsHousePill"),
+      gameMount: shadowRoot.getElementById("gsGameMount"),
+      continueButton: shadowRoot.getElementById("gsContinueButton")
+    };
+  }
+
+  function bindEvents() {
+    ui.launcher.addEventListener("click", handleLauncherClick);
+    ui.continueButton.addEventListener("click", closeOverlay);
+    ui.gameMount.addEventListener("click", handleGameAction);
+    ui.gameMount.addEventListener("error", handleGameAssetError, true);
+
+    document.addEventListener(
+      "pointerdown",
+      () => {
+        if (!audioReady) {
+          initAudio();
+        }
+      },
+      { once: true }
+    );
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+  }
+
+  function handleGameAssetError(event) {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.classList.contains("gs-slot-symbol-image")) {
+      return;
+    }
+
+    image.style.display = "none";
+    image.closest(".gs-slot-symbol")?.classList.add("image-missing");
+  }
+
+  function installObservers() {
+    mutationObserver = new MutationObserver(() => {
+      if (routeTimer) {
+        window.clearTimeout(routeTimer);
+      }
+
+      routeTimer = window.setTimeout(scanPosts, 120);
+      scheduleThemeRefresh();
+      observeThemeTargets();
+    });
+
+    mutationObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+
+    themeObserver = new MutationObserver(scheduleThemeRefresh);
+    observeThemeTargets();
+
+    window.addEventListener("popstate", handleRouteCheck, { passive: true });
+    window.addEventListener("scroll", maybeScanAgain, { passive: true });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", scheduleThemeRefresh);
+    window.setInterval(handleRouteCheck, 500);
+  }
+
+  function handleLauncherClick() {
+    const nextUp = settings.enabled ? `Next interruption in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}.` : "GambleSlop is paused.";
+    showToast(`CasinoMod status: ${formatNumber(state.chips)} chips, ${formatNumber(state.postsConsumed)} posts seen. ${nextUp}`);
+  }
+
+  function handleRouteCheck() {
+    if (location.href === currentUrl) {
+      return;
+    }
+
+    currentUrl = location.href;
+    scheduleThemeRefresh();
+    observeThemeTargets();
+    scanPosts();
+    window.setTimeout(scanPosts, 450);
+    window.setTimeout(scanPosts, 1400);
+  }
+
+  function maybeScanAgain() {
+    if (document.documentElement.scrollHeight - (window.innerHeight + window.scrollY) < 1200) {
+      scanPosts();
+    }
+  }
+
+  function scanPosts() {
+    if (!settings.enabled) {
+      return;
+    }
+
+    scheduleThemeRefresh();
+    observeThemeTargets();
+
+    const posts = getPostElements();
+    posts.forEach((post) => {
+      if (!observedPosts.has(post)) {
+        observedPosts.add(post);
+        postObserver.observe(post);
+      }
+    });
+  }
+
+  function getPostElements() {
+    const found = selectors.flatMap((selector) => [...document.querySelectorAll(selector)]);
+    const unique = [];
+    const seen = new Set();
+
+    found.forEach((element) => {
+      if (!(element instanceof HTMLElement)) {
+        return;
+      }
+
+      if (element.closest("#gamble-slop-extension-root")) {
+        return;
+      }
+
+      const key = derivePostId(element);
+      if (!key || seen.has(key)) {
+        return;
+      }
+
+      seen.add(key);
+      unique.push(element);
+    });
+
+    return unique;
+  }
+
+  function derivePostId(element) {
+    const direct = [
+      element.getAttribute("id"),
+      element.getAttribute("post-id"),
+      element.getAttribute("thingid"),
+      element.getAttribute("data-post-id"),
+      element.getAttribute("permalink")
+    ].find(Boolean);
+
+    if (direct) {
+      return direct;
+    }
+
+    const postLink = element.querySelector("a[href*='/comments/']");
+    if (postLink instanceof HTMLAnchorElement) {
+      return postLink.href;
+    }
+
+    const heading = element.querySelector("h3");
+    if (heading?.textContent) {
+      return heading.textContent.trim();
+    }
+
+    return null;
+  }
+
+  function deriveCommunity(element) {
+    const explicit = [
+      element.getAttribute("subreddit-prefixed-name"),
+      element.getAttribute("subreddit-name")
+    ].find(Boolean);
+
+    if (explicit) {
+      return explicit.startsWith("r/") ? explicit : `r/${explicit}`;
+    }
+
+    const subredditAnchor = element.querySelector("a[href^='/r/']");
+    if (subredditAnchor?.textContent) {
+      const text = subredditAnchor.textContent.trim();
+      if (text.startsWith("r/")) {
+        return text;
+      }
+    }
+
+    const match = location.pathname.match(/^\/r\/([^/]+)/);
+    if (match) {
+      return `r/${match[1]}`;
+    }
+
+    return "r/all";
+  }
+
+  function handlePostVisibility(entries) {
+    if (!settings.enabled || overlayOpen) {
+      return;
+    }
+
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) {
+        return;
+      }
+
+      const element = entry.target;
+      const postId = derivePostId(element);
+      if (!postId || seenPostIds.has(postId)) {
+        return;
+      }
+
+      seenPostIds.add(postId);
+      state.postsConsumed += 1;
+      state.currentStreak += 1;
+      state.highestStreak = Math.max(state.highestStreak, state.currentStreak);
+      state.nextInterruptionCountdown -= 1;
+      state.houseEdge = Math.min(99, 88 + state.interruptions * 2);
+      updateUi();
+      queueStateSave();
+
+      if (state.nextInterruptionCountdown <= 0 && !overlayOpen) {
+        window.setTimeout(() => {
+          if (!overlayOpen) {
+            triggerInterruption(deriveCommunity(element));
+          }
+        }, 250);
+      }
+    });
+  }
+
+  function triggerInterruption(community) {
+    overlayOpen = true;
+    state.interruptions += 1;
+    state.currentStreak = 0;
+    state.houseEdge = Math.min(99, 88 + state.interruptions * 2);
+
+    const factories = [buildSlotsGame, buildRouletteGame, buildBlackjackGame];
+    currentGame = factories[(state.interruptions - 1) % factories.length]();
+
+    ui.overlay.classList.remove("gs-hidden");
+    ui.overlay.setAttribute("aria-hidden", "false");
+    ui.continueButton.classList.add("gs-hidden");
+    ui.overlayTitle.textContent = currentGame.title;
+    ui.overlayCopy.textContent = `This ${community} thread is temporarily hidden behind a CasinoMod engagement checkpoint. Play ${currentGame.title.toLowerCase()} to keep scrolling.`;
+    ui.overlayStatus.textContent = currentGame.status;
+    ui.gameMount.innerHTML = currentGame.render();
+
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+
+    appendLog(`CasinoMod interrupted ${community} with ${currentGame.title}.`);
+    updateUi();
+    queueStateSave();
+    playTone(280, 0.12, "sawtooth", 0.045);
+  }
+
+  function closeOverlay() {
+    if (!currentGame || currentGame.locked) {
+      return;
+    }
+
+    overlayOpen = false;
+    currentGame = null;
+    rouletteChoice = null;
+    currentBlackjack = null;
+    state.nextInterruptionCountdown = randomInterval();
+
+    ui.overlay.classList.add("gs-hidden");
+    ui.overlay.setAttribute("aria-hidden", "true");
+    ui.overlayStatus.textContent = "The thread is locked until you play.";
+    ui.gameMount.innerHTML = "";
+
+    document.documentElement.style.overflow = "";
+    document.body.style.overflow = "";
+
+    updateUi();
+    queueStateSave();
+  }
+
+  function handleGameAction(event) {
+    const button = event.target.closest("button[data-action]");
+    if (!button || !currentGame) {
+      return;
+    }
+
+    const action = button.dataset.action;
+
+    if (currentGame.kind === "slots") {
+      handleSlotsAction(action);
+      return;
+    }
+
+    if (currentGame.kind === "roulette") {
+      handleRouletteAction(action, button);
+      return;
+    }
+
+    if (currentGame.kind === "blackjack") {
+      handleBlackjackAction(action);
+    }
+  }
+
+  function buildSlotsGame() {
+    return {
+      kind: "slots",
+      title: "Karma Slot Gate",
+      status: "Spin once to reopen the thread. CasinoMod marked this as a quality filter.",
+      locked: true,
+      bet: 120,
+      render() {
+        return `
+          <div class="gs-game-head">
+            <div>
+              <h3 class="gs-game-title">Three reels. Same comment section.</h3>
+              <p class="gs-game-subtitle">Apparently this is what community building means now.</p>
+            </div>
+            <div class="gs-mini-scoreboard">
+              <span class="gs-mini-chip">Mandatory bet: ${formatNumber(this.bet)}</span>
+              <span class="gs-mini-chip">Payouts in fake karma only</span>
+            </div>
+          </div>
+
+          <div class="gs-slot-reels">
+            <div class="gs-reel" data-reel-index="0">${renderSlotSymbolMarkup(null)}</div>
+            <div class="gs-reel" data-reel-index="1">${renderSlotSymbolMarkup(null)}</div>
+            <div class="gs-reel" data-reel-index="2">${renderSlotSymbolMarkup(null)}</div>
+          </div>
+
+          <p class="gs-game-note" id="gsSlotsNote">Spin to prove you deserve the next terrible opinion.</p>
+
+          <div class="gs-game-actions">
+            <button class="gs-primary" type="button" data-action="slots-spin">Spin To Unlock</button>
+          </div>
+        `;
+      }
+    };
+  }
+
+  function handleSlotsAction(action) {
+    if (action !== "slots-spin" || !currentGame?.locked) {
+      return;
+    }
+
+    ensureChips(currentGame.bet);
+    adjustChips(-currentGame.bet);
+    ui.overlayStatus.textContent = "Reels spinning. Comment quality unchanged.";
+
+    const reels = [...ui.shadowRoot.querySelectorAll(".gs-reel")];
+    reels.forEach((reel) => reel.classList.add("spinning"));
+    playTone(420, 0.1, "square", 0.035);
+
+    const outcome = rollSlotsOutcome();
+    const frameTimer = window.setInterval(() => {
+      reels.forEach((reel) => {
+        setReelSymbol(reel, pickRandomSlotSymbol());
+      });
+    }, 100);
+
+    window.setTimeout(() => {
+      window.clearInterval(frameTimer);
+      reels.forEach((reel, index) => {
+        reel.classList.remove("spinning");
+        setReelSymbol(reel, outcome.reels[index]);
+      });
+
+      adjustChips(outcome.delta);
+      const note = ui.shadowRoot.getElementById("gsSlotsNote");
+      if (note) {
+        note.textContent = outcome.detail;
+      }
+      resolveCurrentGame(outcome.message, outcome.won ? "win" : "lose");
+    }, 1400);
+  }
+
+  function rollSlotsOutcome() {
+    const roll = Math.random();
+
+    if (roll < 0.04) {
+      return {
+        reels: [getSlotSymbol("karma"), getSlotSymbol("karma"), getSlotSymbol("karma")],
+        delta: 720,
+        won: true,
+        message: "Jackpot. CasinoMod showered you with premium-grade fake karma.",
+        detail: "You hit the all-karma line and immediately learned the wrong lesson."
+      };
+    }
+
+    if (roll < 0.2) {
+      return {
+        reels: [getSlotSymbol("gold"), getSlotSymbol("gold"), getSlotSymbol("up")],
+        delta: 160,
+        won: true,
+        message: "Small win. Enough chips to keep you confidently online.",
+        detail: "You won just enough to believe the system might love you back."
+      };
+    }
+
+    if (roll < 0.38) {
+      return {
+        reels: [getSlotSymbol("mod"), getSlotSymbol("mod"), getSlotSymbol("cope")],
+        delta: 60,
+        won: true,
+        message: "Tiny payout. A suspiciously effective amount of encouragement.",
+        detail: "CasinoMod rewarded you for compliance and would like you to internalize that."
+      };
+    }
+
+    return {
+      reels: sampleLooseSlots(),
+      delta: 0,
+      won: false,
+      message: "No match. The thread unlocks anyway because friction was the real product.",
+      detail: "Losing still keeps you here, which feels like the entire thesis."
+    };
+  }
+
+  function sampleLooseSlots() {
+    while (true) {
+      const reels = [
+        pickRandomSlotSymbol(),
+        pickRandomSlotSymbol(),
+        pickRandomSlotSymbol()
+      ];
+
+      if (new Set(reels.map((symbol) => symbol.id)).size === 3) {
+        return reels;
+      }
+    }
+  }
+
+  function pickRandomSlotSymbol() {
+    return slotSymbols[randomInt(0, slotSymbols.length - 1)];
+  }
+
+  function getSlotSymbol(symbolId) {
+    return slotSymbolById.get(symbolId) || slotSymbols[0];
+  }
+
+  function setReelSymbol(reel, symbol) {
+    reel.innerHTML = renderSlotSymbolMarkup(symbol);
+    reel.dataset.symbolId = symbol?.id || "";
+  }
+
+  function renderSlotSymbolMarkup(symbol) {
+    if (!symbol) {
+      return `<span class="gs-reel-placeholder">?</span>`;
+    }
+
+    return `
+      <div class="gs-slot-symbol" data-symbol-id="${symbol.id}">
+        <img class="gs-slot-symbol-image" src="${symbol.assetUrl}" alt="${symbol.label}">
+        <span class="gs-slot-symbol-label">${symbol.label}</span>
+      </div>
+    `;
+  }
+
+  function buildRouletteGame() {
+    rouletteChoice = null;
+
+    return {
+      kind: "roulette",
+      title: "Award Roulette",
+      status: "Pick a color, spin once, and call it engagement.",
+      locked: true,
+      bet: 150,
+      spinning: false,
+      render() {
+        return `
+          <div class="gs-game-head">
+            <div>
+              <h3 class="gs-game-title">Bet on the next mood swing in the thread.</h3>
+              <p class="gs-game-subtitle">Red is outrage, black is cynicism, green is venture capital energy.</p>
+            </div>
+            <div class="gs-mini-scoreboard">
+              <span class="gs-mini-chip">Mandatory bet: ${formatNumber(this.bet)}</span>
+              <span class="gs-mini-chip">Green pays more because bad ideas often do</span>
+            </div>
+          </div>
+
+          <div class="gs-roulette-choices">
+            <button class="gs-choice" type="button" data-action="roulette-choose" data-choice="red">Bet Red</button>
+            <button class="gs-choice" type="button" data-action="roulette-choose" data-choice="black">Bet Black</button>
+            <button class="gs-choice" type="button" data-action="roulette-choose" data-choice="green">Bet Green</button>
+          </div>
+
+          <div class="gs-roulette-wheel" id="gsRouletteWheel" aria-hidden="true"></div>
+
+          <p class="gs-game-note" id="gsRouletteNote">Choose a color before the thread lets you back into the pile-on.</p>
+
+          <div class="gs-game-actions">
+            <button class="gs-primary" type="button" data-action="roulette-spin">Spin The Wheel</button>
+          </div>
+        `;
+      }
+    };
+  }
+
+  function handleRouletteAction(action, button) {
+    if (action === "roulette-choose") {
+      rouletteChoice = button.dataset.choice || null;
+      [...ui.shadowRoot.querySelectorAll(".gs-choice")].forEach((choiceButton) => {
+        choiceButton.classList.toggle("active", choiceButton.dataset.choice === rouletteChoice);
+      });
+
+      const note = ui.shadowRoot.getElementById("gsRouletteNote");
+      if (note && rouletteChoice) {
+        note.textContent = `Locked in: ${rouletteChoice}. CasinoMod respects irrational confidence.`;
+      }
+      return;
+    }
+
+    if (action !== "roulette-spin" || !currentGame?.locked || currentGame.spinning) {
+      return;
+    }
+
+    if (!rouletteChoice) {
+      showToast("Pick a color first. Even cursed moderation needs ceremony.");
+      return;
+    }
+
+    ensureChips(currentGame.bet);
+    adjustChips(-currentGame.bet);
+
+    const resultIndex = weightedRouletteIndex();
+    const result = rouletteSegments[resultIndex];
+    const turns = 6 + randomInt(0, 2);
+    const degreesPerSegment = 360 / rouletteSegments.length;
+    const offset = 360 - resultIndex * degreesPerSegment - degreesPerSegment / 2;
+    const wheel = ui.shadowRoot.getElementById("gsRouletteWheel");
+
+    if (wheel) {
+      currentGame.spinning = true;
+      wheel.style.transform = `rotate(${turns * 360 + offset}deg)`;
+    }
+
+    ui.overlayStatus.textContent = "Wheel spinning. Thread culture recalibrating.";
+    playTone(320, 0.08, "square", 0.03);
+
+    window.setTimeout(() => {
+      const note = ui.shadowRoot.getElementById("gsRouletteNote");
+      let delta = 0;
+      let message = `The wheel landed on ${result.label} ${result.color}.`;
+      let tone = "lose";
+
+      if (rouletteChoice === result.color) {
+        delta = result.color === "green" ? 700 : 300;
+        tone = "win";
+        message += " CasinoMod reluctantly paid out.";
+      } else {
+        message += " Your chips have been converted into platform learning.";
+      }
+
+      adjustChips(delta);
+      if (note) {
+        note.textContent = `${message} You bet ${rouletteChoice}.`;
+      }
+      currentGame.spinning = false;
+      resolveCurrentGame(message, tone);
+    }, 3300);
+  }
+
+  function weightedRouletteIndex() {
+    const roll = Math.random();
+
+    if (roll < 0.18) {
+      return 4;
+    }
+
+    if (roll < 0.29) {
+      return 9;
+    }
+
+    return randomInt(0, rouletteSegments.length - 1);
+  }
+
+  function buildBlackjackGame() {
+    currentBlackjack = {
+      playerCards: [drawCard(), drawCard()],
+      dealerCards: [drawCard(), drawCard()],
+      resolved: false,
+      bet: 180
+    };
+
+    return {
+      kind: "blackjack",
+      title: "Thread Lock Appeal",
+      status: "Beat the dealer or do not. CasinoMod simply wants a hand played before you re-enter the thread.",
+      locked: true,
+      render() {
+        return renderBlackjack();
+      }
+    };
+  }
+
+  function renderBlackjack() {
+    const playerValue = scoreHand(currentBlackjack.playerCards);
+    const dealerValue = currentBlackjack.resolved
+      ? scoreHand(currentBlackjack.dealerCards)
+      : scoreHand([currentBlackjack.dealerCards[0]]);
+
+    return `
+      <div class="gs-game-head">
+        <div>
+          <h3 class="gs-game-title">Appeal your thread lock with a card game.</h3>
+          <p class="gs-game-subtitle">Still somehow clearer than most subreddit rule pages.</p>
+        </div>
+        <div class="gs-mini-scoreboard">
+          <span class="gs-mini-chip">Mandatory bet: ${formatNumber(currentBlackjack.bet)}</span>
+          <span class="gs-mini-chip">Dealer stands on 17</span>
+        </div>
+      </div>
+
+      <div class="gs-blackjack-hands">
+        <div class="gs-hand-block">
+          <p class="gs-hand-label">CasinoMod ${currentBlackjack.resolved ? `(${dealerValue})` : `(${dealerValue} showing)`}</p>
+          <div class="gs-cards-row">${renderHand(currentBlackjack.dealerCards, !currentBlackjack.resolved)}</div>
+        </div>
+        <div class="gs-hand-block">
+          <p class="gs-hand-label">You (${playerValue})</p>
+          <div class="gs-cards-row">${renderHand(currentBlackjack.playerCards, false)}</div>
+        </div>
+      </div>
+
+      <p class="gs-game-note" id="gsBlackjackNote">${
+        currentBlackjack.resolved
+          ? "Hand resolved. The thread is waiting with all the same bad takes."
+          : "Hit if you trust chaos. Stand if you trust slightly slower chaos."
+      }</p>
+
+      <div class="gs-game-actions">
+        <button class="gs-button" type="button" data-action="blackjack-hit" ${currentBlackjack.resolved ? "disabled" : ""}>Hit</button>
+        <button class="gs-primary" type="button" data-action="blackjack-stand" ${currentBlackjack.resolved ? "disabled" : ""}>Stand</button>
+      </div>
+    `;
+  }
+
+  function handleBlackjackAction(action) {
+    if (!currentBlackjack || currentBlackjack.resolved || !currentGame?.locked) {
+      return;
+    }
+
+    if (!currentBlackjack.betApplied) {
+      ensureChips(currentBlackjack.bet);
+      adjustChips(-currentBlackjack.bet);
+      currentBlackjack.betApplied = true;
+    }
+
+    if (action === "blackjack-hit") {
+      currentBlackjack.playerCards.push(drawCard());
+
+      if (scoreHand(currentBlackjack.playerCards) > 21) {
+        currentBlackjack.resolved = true;
+        ui.gameMount.innerHTML = renderBlackjack();
+        resolveBlackjackHand();
+        return;
+      }
+
+      ui.gameMount.innerHTML = renderBlackjack();
+      return;
+    }
+
+    if (action === "blackjack-stand") {
+      currentBlackjack.resolved = true;
+      while (scoreHand(currentBlackjack.dealerCards) < 17) {
+        currentBlackjack.dealerCards.push(drawCard());
+      }
+      ui.gameMount.innerHTML = renderBlackjack();
+      resolveBlackjackHand();
+    }
+  }
+
+  function resolveBlackjackHand() {
+    const playerScore = scoreHand(currentBlackjack.playerCards);
+    const dealerScore = scoreHand(currentBlackjack.dealerCards);
+    let delta = 0;
+    let tone = "lose";
+    let message = "";
+
+    if (playerScore > 21) {
+      message = `Bust at ${playerScore}. CasinoMod denied your appeal and reopened the thread anyway.`;
+    } else if (dealerScore > 21 || playerScore > dealerScore) {
+      delta = 360;
+      tone = "win";
+      message = `Appeal granted. You win ${formatNumber(delta)} chips with ${playerScore} against ${dealerScore}.`;
+    } else if (playerScore === dealerScore) {
+      delta = 180;
+      tone = "neutral";
+      message = `Push at ${playerScore}. CasinoMod refunded your bet for optics.`;
+    } else {
+      message = `CasinoMod wins ${dealerScore} to ${playerScore}. The thread remains spiritually compromised.`;
+    }
+
+    adjustChips(delta);
+    const note = ui.shadowRoot.getElementById("gsBlackjackNote");
+    if (note) {
+      note.textContent = message;
+    }
+    resolveCurrentGame(message, tone);
+  }
+
+  function resolveCurrentGame(message, tone) {
+    if (!currentGame) {
+      return;
+    }
+
+    currentGame.locked = false;
+    ui.overlayStatus.textContent = message;
+    ui.continueButton.classList.remove("gs-hidden");
+    updateUi();
+    queueStateSave();
+
+    if (tone === "win") {
+      playTone(620, 0.12, "triangle", 0.045);
+      window.setTimeout(() => playTone(820, 0.16, "triangle", 0.035), 90);
+    } else if (tone === "neutral") {
+      playTone(480, 0.1, "triangle", 0.03);
+    } else {
+      playTone(220, 0.14, "sawtooth", 0.04);
+    }
+  }
+
+  function updateUi() {
+    if (!ui) {
+      return;
+    }
+
+    applyTheme(currentTheme);
+    ui.overlayChips.textContent = formatNumber(state.chips);
+    ui.postsPill.textContent = `${formatNumber(state.postsConsumed)} posts seen`;
+    ui.streakPill.textContent = `Best streak: ${formatNumber(state.highestStreak)}`;
+    ui.housePill.textContent = `House edge: ${state.houseEdge}%`;
+
+    if (settings.enabled) {
+      ui.launcher.querySelector(".gs-launcher-dot").style.background = "#46a758";
+      ui.launcherMeta.textContent = `${formatNumber(state.chips)} chips • next in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}`;
+    } else {
+      ui.launcher.querySelector(".gs-launcher-dot").style.background = "#c8ccd0";
+      ui.launcherMeta.textContent = "Paused from the extension popup.";
+    }
+
+    if (settings.enabled) {
+      ui.launcherMeta.textContent = `${formatNumber(state.chips)} chips | next in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}`;
+    }
+  }
+
+  function adjustChips(delta) {
+    state.chips += delta;
+    if (state.chips < 0) {
+      state.chips = 0;
+    }
+
+    updateUi();
+    queueStateSave();
+  }
+
+  function ensureChips(required) {
+    if (state.chips >= required) {
+      return;
+    }
+
+    const bailout = 900;
+    state.chips += bailout;
+    state.attentionDebt += bailout;
+    appendLog(`CasinoMod issued a ${formatNumber(bailout)} karma-credit bailout.`);
+    showToast("CasinoMod extended a karma-credit bailout. Disturbingly generous.");
+    updateUi();
+    queueStateSave();
+  }
+
+  function appendLog(message) {
+    showToast(message);
+  }
+
+  function showToast(message) {
+    ui.toast.textContent = message;
+    ui.toast.classList.add("visible");
+
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+    }
+
+    toastTimer = window.setTimeout(() => {
+      ui.toast.classList.remove("visible");
+    }, 2600);
+  }
+
+  function handleStorageChange(changes, areaName) {
+    if (areaName !== "local") {
+      return;
+    }
+
+    if (changes[STORAGE_KEYS.settings]?.newValue) {
+      settings = normalizeSettings(changes[STORAGE_KEYS.settings].newValue);
+
+      if (!settings.enabled && overlayOpen) {
+        currentGame = null;
+        overlayOpen = false;
+        ui.overlay.classList.add("gs-hidden");
+        document.documentElement.style.overflow = "";
+        document.body.style.overflow = "";
+      }
+
+      if (!Number.isFinite(state.nextInterruptionCountdown)) {
+        state.nextInterruptionCountdown = randomInterval();
+      }
+
+      scheduleThemeRefresh();
+      observeThemeTargets();
+      updateUi();
+      scanPosts();
+    }
+
+    if (changes[STORAGE_KEYS.state]?.newValue) {
+      state = normalizeState(changes[STORAGE_KEYS.state].newValue);
+      if (!Number.isFinite(state.nextInterruptionCountdown)) {
+        state.nextInterruptionCountdown = randomInterval();
+      }
+      scheduleThemeRefresh();
+      updateUi();
+    }
+  }
+
+  function observeThemeTargets() {
+    if (!themeObserver) {
+      return;
+    }
+
+    themeObserver.disconnect();
+    [document.documentElement, document.body, document.querySelector("shreddit-app")]
+      .filter(Boolean)
+      .forEach((element) => {
+        themeObserver.observe(element, {
+          attributes: true,
+          attributeFilter: ["class", "style", "data-theme", "theme"]
+        });
+      });
+  }
+
+  function scheduleThemeRefresh() {
+    if (themeTimer) {
+      window.clearTimeout(themeTimer);
+    }
+
+    themeTimer = window.setTimeout(() => {
+      applyTheme(detectTheme());
+    }, 60);
+  }
+
+  function detectTheme() {
+    const attrTheme = findThemeAttribute();
+    if (attrTheme) {
+      return attrTheme;
+    }
+
+    const classTheme = findThemeClass();
+    if (classTheme) {
+      return classTheme;
+    }
+
+    const computedTheme = detectThemeFromComputedStyles();
+    if (computedTheme) {
+      return computedTheme;
+    }
+
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  function applyTheme(theme) {
+    if (!ui) {
+      return;
+    }
+
+    currentTheme = theme === "dark" ? "dark" : "light";
+    ui.shadowRoot.querySelector(".gs-shell")?.setAttribute("data-theme", currentTheme);
+  }
+
+  function findThemeAttribute() {
+    const candidates = [document.documentElement, document.body, document.querySelector("shreddit-app")].filter(Boolean);
+
+    for (const element of candidates) {
+      const value = [
+        element.getAttribute("data-theme"),
+        element.getAttribute("theme"),
+        element.getAttribute("color-mode"),
+        element.dataset?.theme
+      ].find(Boolean);
+
+      if (!value) {
+        continue;
+      }
+
+      const normalized = String(value).toLowerCase();
+      if (normalized.includes("dark") || normalized.includes("night")) {
+        return "dark";
+      }
+
+      if (normalized.includes("light")) {
+        return "light";
+      }
+    }
+
+    return null;
+  }
+
+  function findThemeClass() {
+    const candidates = [document.documentElement, document.body, document.querySelector("shreddit-app")].filter(Boolean);
+
+    for (const element of candidates) {
+      const tokens = [...(element.classList || [])].map((token) => token.toLowerCase());
+      if (tokens.some((token) => token.includes("dark") || token.includes("night"))) {
+        return "dark";
+      }
+
+      if (tokens.some((token) => token.includes("light"))) {
+        return "light";
+      }
+    }
+
+    return null;
+  }
+
+  function detectThemeFromComputedStyles() {
+    const candidates = [
+      document.querySelector("shreddit-app"),
+      document.body,
+      document.documentElement
+    ].filter(Boolean);
+
+    for (const element of candidates) {
+      const styles = window.getComputedStyle(element);
+      const colorScheme = styles.colorScheme;
+
+      if (colorScheme === "dark") {
+        return "dark";
+      }
+
+      if (colorScheme === "light") {
+        return "light";
+      }
+
+      const rgb = parseRgb(styles.backgroundColor);
+      if (!rgb) {
+        continue;
+      }
+
+      return getRelativeLuminance(rgb.r, rgb.g, rgb.b) < 0.36 ? "dark" : "light";
+    }
+
+    return null;
+  }
+
+  function parseRgb(colorValue) {
+    if (!colorValue) {
+      return null;
+    }
+
+    const match = colorValue.match(/rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+    if (!match) {
+      return null;
+    }
+
+    return {
+      r: Number(match[1]),
+      g: Number(match[2]),
+      b: Number(match[3])
+    };
+  }
+
+  function getRelativeLuminance(r, g, b) {
+    const channels = [r, g, b].map((value) => {
+      const normalized = value / 255;
+      return normalized <= 0.03928
+        ? normalized / 12.92
+        : ((normalized + 0.055) / 1.055) ** 2.4;
+    });
+
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  }
+
+  function normalizeSettings(nextSettings) {
+    const merged = { ...DEFAULT_SETTINGS, ...(nextSettings || {}) };
+    const minInterval = clampInteger(merged.minInterval, 1, 10, DEFAULT_SETTINGS.minInterval);
+    const maxInterval = clampInteger(merged.maxInterval, 1, 10, DEFAULT_SETTINGS.maxInterval);
+
+    return {
+      enabled: Boolean(merged.enabled),
+      minInterval: Math.min(minInterval, maxInterval),
+      maxInterval: Math.max(minInterval, maxInterval)
+    };
+  }
+
+  function normalizeState(nextState) {
+    return {
+      ...DEFAULT_STATE,
+      ...(nextState || {})
+    };
+  }
+
+  function queueStateSave() {
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+    }
+
+    saveTimer = window.setTimeout(() => {
+      storageSet({ [STORAGE_KEYS.state]: state }).catch(() => {});
+    }, 140);
+  }
+
+  function randomInterval() {
+    return randomInt(settings.minInterval, settings.maxInterval);
+  }
+
+  function drawCard() {
+    return {
+      rank: cardRanks[randomInt(0, cardRanks.length - 1)],
+      suit: cardSuits[randomInt(0, cardSuits.length - 1)]
+    };
+  }
+
+  function renderHand(cards, hideSecondCard) {
+    return cards
+      .map((card, index) => {
+        if (hideSecondCard && index === 1) {
+          return `
+            <div class="gs-card-face back">
+              <span class="gs-card-rank">?</span>
+              <span class="gs-card-suit">?</span>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="gs-card-face">
+            <span class="gs-card-rank">${card.rank}</span>
+            <span class="gs-card-suit">${card.suit}</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function scoreHand(cards) {
+    let total = 0;
+    let aces = 0;
+
+    cards.forEach((card) => {
+      if (card.rank === "A") {
+        total += 11;
+        aces += 1;
+      } else if (["J", "Q", "K"].includes(card.rank)) {
+        total += 10;
+      } else {
+        total += Number(card.rank);
+      }
+    });
+
+    while (total > 21 && aces > 0) {
+      total -= 10;
+      aces -= 1;
+    }
+
+    return total;
+  }
+
+  function initAudio() {
+    try {
+      audioContext = new window.AudioContext();
+      audioReady = true;
+    } catch (error) {
+      audioReady = false;
+    }
+  }
+
+  function playTone(frequency, duration, type, gainValue) {
+    if (!audioReady || !audioContext) {
+      return;
+    }
+
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const now = audioContext.currentTime;
+
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(gainValue, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now);
+    oscillator.stop(now + duration);
+  }
+
+  function clampInteger(value, min, max, fallback) {
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsed)) {
+      return fallback;
+    }
+
+    return Math.max(min, Math.min(max, parsed));
+  }
+
+  function formatNumber(value) {
+    return Number(value || 0).toLocaleString();
+  }
+
+  function randomInt(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  function storageGet(defaults) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.get(defaults, (result) => {
+        if (chrome.runtime.lastError) {
+          reject(chrome.runtime.lastError);
+          return;
+        }
+
+        resolve(result);
+      });
+    });
+  }
+
+  function storageSet(payload) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.set(payload, () => {
+        if (chrome.runtime.lastError) {
+          reject(chrome.runtime.lastError);
+          return;
+        }
+
+        resolve();
+      });
+    });
+  }
+})();

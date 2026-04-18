@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GambleSlop</title>
+    <link rel="stylesheet" href="./popup.css">
+  </head>
+  <body>
+    <main class="popup-shell">
+      <section class="hero-card">
+        <p class="eyebrow">Reddit Mode</p>
+        <h1>GambleSlop</h1>
+        <p class="hero-copy">
+          CasinoMod is active on desktop Reddit and interrupts a browsing streak every few posts.
+        </p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-row toggle-row">
+          <div>
+            <h2>Enabled</h2>
+            <p>Turns the Reddit content script on or off without unloading the extension.</p>
+          </div>
+          <label class="switch">
+            <input id="enabledToggle" type="checkbox">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="panel-row">
+          <div>
+            <h2>Interruption Window</h2>
+            <p>CasinoMod will interrupt after a random number of new viewed posts in this range.</p>
+          </div>
+        </div>
+
+        <div class="interval-grid">
+          <label>
+            <span>Minimum</span>
+            <input id="minInterval" type="number" min="1" max="10" step="1">
+          </label>
+          <label>
+            <span>Maximum</span>
+            <input id="maxInterval" type="number" min="1" max="10" step="1">
+          </label>
+        </div>
+
+        <div class="button-row">
+          <button id="saveButton" class="primary-button" type="button">Save</button>
+          <button id="resetButton" class="secondary-button" type="button">Reset Stats</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Live Stats</h2>
+        <div class="stats-grid">
+          <article class="stat-card">
+            <span>Posts Seen</span>
+            <strong id="postsValue">0</strong>
+          </article>
+          <article class="stat-card">
+            <span>Karma Chips</span>
+            <strong id="chipsValue">1200</strong>
+          </article>
+          <article class="stat-card">
+            <span>Interruptions</span>
+            <strong id="interruptionsValue">0</strong>
+          </article>
+          <article class="stat-card">
+            <span>Best Streak</span>
+            <strong id="streakValue">0</strong>
+          </article>
+        </div>
+      </section>
+
+      <a class="reddit-link" href="https://www.reddit.com/" target="_blank" rel="noreferrer">
+        Open Reddit
+      </a>
+
+      <p class="status-text" id="statusText">Ready.</p>
+    </main>
+
+    <script src="./popup.js"></script>
+  </body>
+</html>
