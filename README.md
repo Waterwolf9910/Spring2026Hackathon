@@ -12,7 +12,7 @@ Current behavior:
 
 - watches live Reddit feed and thread post elements
 - interrupts every few newly viewed posts with a mini-game
-- includes slots, roulette, and blackjack-lite
+- includes slots, roulette, blackjack-lite, and scratch cards
 - stores chips, streaks, and settings in `chrome.storage.local`
 - includes a popup to enable or pause the extension, tune interruption frequency, and reset stats
 - detects Reddit light mode or dark mode and matches the injected UI automatically

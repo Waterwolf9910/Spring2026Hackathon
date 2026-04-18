@@ -324,6 +324,85 @@
   animation: gs-flicker 180ms linear infinite;
 }
 
+.gs-scratch-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 560px;
+  margin: 16px auto 12px;
+}
+
+.gs-scratch-cell {
+  position: relative;
+  min-height: 132px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--gs-border-strong);
+  background:
+    radial-gradient(circle at top, rgba(255, 69, 0, 0.12), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0)),
+    var(--gs-bg-strong);
+  box-shadow: var(--gs-card-shadow);
+}
+
+.gs-scratch-prize {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+
+.gs-scratch-prize .gs-slot-symbol {
+  padding: 14px 10px;
+  gap: 6px;
+}
+
+.gs-scratch-prize .gs-slot-symbol-image {
+  width: 46px;
+  height: 46px;
+}
+
+.gs-scratch-prize .gs-slot-symbol-label {
+  font-size: 11px;
+}
+
+.gs-scratch-coating {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: cell;
+  touch-action: none;
+}
+
+.gs-scratch-cell.revealed .gs-scratch-coating,
+.gs-scratch-coating.cleared {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.gs-scratch-tag {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(28, 28, 28, 0.08);
+  color: var(--gs-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.gs-shell[data-theme="dark"] .gs-scratch-tag {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .gs-roulette-wheel-wrap {
   width: min(280px, calc(100vw - 180px), calc(100vh - 430px));
   margin: 12px auto;
@@ -571,6 +650,23 @@
     height: 46px;
   }
 
+  .gs-scratch-board {
+    gap: 8px;
+  }
+
+  .gs-scratch-cell {
+    min-height: 108px;
+  }
+
+  .gs-scratch-prize .gs-slot-symbol-image {
+    width: 38px;
+    height: 38px;
+  }
+
+  .gs-scratch-prize .gs-slot-symbol-label {
+    font-size: 10px;
+  }
+
   .gs-card-face {
     width: 66px;
     min-height: 90px;
@@ -589,6 +685,15 @@
 
   .gs-game-shell {
     padding: 14px;
+  }
+
+  .gs-scratch-cell {
+    min-height: 96px;
+  }
+
+  .gs-scratch-prize .gs-slot-symbol-image {
+    width: 34px;
+    height: 34px;
   }
 
   .gs-blackjack-hands {

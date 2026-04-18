@@ -33,6 +33,12 @@
     const LOCKOUT_DURATION_MAX_MINUTES = 1440;
     const LOCK_RECOVERY_CHIPS = DEFAULT_STATE.chips;
     const ROULETTE_SPIN_DURATION = 3200;
+    const SCRATCH_CARD_BET = 140;
+    const SCRATCH_TILE_COUNT = 9;
+    const SCRATCH_MATCH_TARGET = 3;
+    const SCRATCH_COVERAGE_THRESHOLD = 0.42;
+    const SCRATCH_BRUSH_RADIUS = 18;
+    const SCRATCH_SAMPLE_INTERVAL = 3;
 
     const SLOT_ASSET_EXTENSIONS = ["png", "jpg", "jpeg", "webp"];
     const slotSymbols = [
@@ -100,6 +106,7 @@
     let currentGame = null;
     let rouletteChoice = null;
     let currentBlackjack = null;
+    let currentScratch = null;
     let overlayOpen = false;
     let currentTheme = "light";
     let lockReleaseTimer = null;
@@ -216,6 +223,10 @@
         ui.launcher.addEventListener("click", handleLauncherClick);
         ui.continueButton.addEventListener("click", closeOverlay);
         ui.gameMount.addEventListener("click", handleGameAction);
+        ui.gameMount.addEventListener("pointerdown", handleGamePointerDown);
+        ui.gameMount.addEventListener("pointermove", handleGamePointerMove);
+        ui.gameMount.addEventListener("pointerup", handleGamePointerUp);
+        ui.gameMount.addEventListener("pointercancel", handleGamePointerUp);
         ui.gameMount.addEventListener("error", handleGameAssetError, true);
 
         document.addEventListener(
@@ -477,6 +488,7 @@
             buildSlotsGame,
             buildRouletteGame,
             buildBlackjackGame,
+            buildScratchGame,
         ];
         currentGame = factories[(state.interruptions - 1) % factories.length]();
 
@@ -487,6 +499,7 @@
         ui.overlayCopy.textContent = `This ${community} thread is temporarily hidden behind a Gamebleit engagement checkpoint. Play ${currentGame.title.toLowerCase()} to keep scrolling.`;
         ui.overlayStatus.textContent = currentGame.status;
         ui.gameMount.innerHTML = currentGame.render();
+        initializeCurrentGameUi();
         ui.modal.scrollTop = 0;
 
         document.documentElement.style.overflow = "hidden";
@@ -509,6 +522,7 @@
         currentGame = null;
         rouletteChoice = null;
         currentBlackjack = null;
+        currentScratch = null;
         state.nextInterruptionCountdown = randomInterval();
 
         ui.overlay.classList.add("gs-hidden");
@@ -621,6 +635,7 @@
         };
         rouletteChoice = null;
         currentBlackjack = null;
+        currentScratch = null;
 
         ui.overlay.classList.remove("gs-hidden");
         ui.overlay.setAttribute("aria-hidden", "false");
@@ -695,6 +710,7 @@
         currentGame = null;
         rouletteChoice = null;
         currentBlackjack = null;
+        currentScratch = null;
         ui.overlay.classList.add("gs-hidden");
         ui.overlay.setAttribute("aria-hidden", "true");
         ui.continueButton.classList.add("gs-hidden");
@@ -703,6 +719,16 @@
         ui.modal.scrollTop = 0;
         document.documentElement.style.overflow = "";
         document.body.style.overflow = "";
+    }
+
+    function initializeCurrentGameUi() {
+        if (currentGame?.kind !== "scratch" || !currentScratch) {
+            return;
+        }
+
+        window.requestAnimationFrame(() => {
+            setupScratchCanvases();
+        });
     }
 
     function handleGameAction(event) {
@@ -723,9 +749,107 @@
             return;
         }
 
+        if (currentGame.kind === "scratch") {
+            handleScratchAction(action);
+            return;
+        }
+
         if (currentGame.kind === "blackjack") {
             handleBlackjackAction(action);
         }
+    }
+
+    function handleGamePointerDown(event) {
+        if (
+            currentGame?.kind !== "scratch" ||
+            !currentGame.locked ||
+            !currentScratch ||
+            currentScratch.resolved ||
+            currentScratch.mustReplay
+        ) {
+            return;
+        }
+
+        const coating = event.target.closest(".gs-scratch-coating");
+        if (!(coating instanceof HTMLCanvasElement)) {
+            return;
+        }
+
+        const cardIndex = Number.parseInt(coating.dataset.cardIndex || "-1", 10);
+        const card = currentScratch.cards[cardIndex];
+        if (!card || card.revealed || !card.ctx) {
+            return;
+        }
+
+        if (!currentScratch.betApplied) {
+            if (!ensureChips(currentScratch.bet)) {
+                return;
+            }
+            adjustChips(-currentScratch.bet);
+            currentScratch.betApplied = true;
+            ui.overlayStatus.textContent =
+                "Scratch in progress. The coating is theatrical and not protective.";
+        }
+
+        event.preventDefault();
+        card.activePointerId = event.pointerId;
+        card.lastPoint = null;
+        coating.setPointerCapture?.(event.pointerId);
+        scratchAtPointer(coating, card, event, true);
+    }
+
+    function handleGamePointerMove(event) {
+        if (
+            currentGame?.kind !== "scratch" ||
+            !currentGame.locked ||
+            !currentScratch ||
+            currentScratch.resolved ||
+            currentScratch.mustReplay
+        ) {
+            return;
+        }
+
+        const coating = event.target.closest(".gs-scratch-coating");
+        if (!(coating instanceof HTMLCanvasElement)) {
+            return;
+        }
+
+        const cardIndex = Number.parseInt(coating.dataset.cardIndex || "-1", 10);
+        const card = currentScratch.cards[cardIndex];
+        if (
+            !card ||
+            card.revealed ||
+            card.activePointerId !== event.pointerId ||
+            !card.ctx
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        scratchAtPointer(coating, card, event);
+    }
+
+    function handleGamePointerUp(event) {
+        if (currentGame?.kind !== "scratch" || !currentScratch) {
+            return;
+        }
+
+        const coating = event.target.closest(".gs-scratch-coating");
+        if (!(coating instanceof HTMLCanvasElement)) {
+            return;
+        }
+
+        const cardIndex = Number.parseInt(coating.dataset.cardIndex || "-1", 10);
+        const card = currentScratch.cards[cardIndex];
+        if (!card || card.activePointerId !== event.pointerId) {
+            return;
+        }
+
+        event.preventDefault();
+        card.activePointerId = null;
+        card.lastPoint = null;
+        coating.releasePointerCapture?.(event.pointerId);
+        maybeRevealScratchCard(cardIndex, true);
     }
 
     function buildSlotsGame() {
@@ -949,6 +1073,500 @@
         <span class="gs-slot-symbol-label">${symbol.label}</span>
       </div>
     `;
+    }
+
+    function resetScratchRound() {
+        const outcome = rollScratchOutcome();
+
+        currentScratch = {
+            bet: SCRATCH_CARD_BET,
+            betApplied: false,
+            resolved: false,
+            mustReplay: false,
+            resultTone: null,
+            resultMessage: "",
+            outcome,
+            cards: outcome.cards.map((symbol, index) => ({
+                index,
+                symbol,
+                revealed: false,
+                coverage: 0,
+                ctx: null,
+                canvas: null,
+                brushRadius: 0,
+                sampleTick: 0,
+                activePointerId: null,
+                lastPoint: null,
+            })),
+        };
+    }
+
+    function buildScratchGame() {
+        resetScratchRound();
+
+        return {
+            kind: "scratch",
+            title: "Scratch Card Probation",
+            status: "Scratch the 3x3 ticket and uncover three matching symbols before the thread reopens.",
+            locked: true,
+            waitingForWin: false,
+            render() {
+                return renderScratchGame();
+            },
+        };
+    }
+
+    function renderScratchGame() {
+        const requiresReplay =
+            currentScratch.mustReplay && settings.requireWinToContinue;
+        const noteText = currentScratch.resultMessage
+            ? requiresReplay
+                ? `${currentScratch.resultMessage} Scratch a fresh ticket to try again.`
+                : currentScratch.resultMessage
+            : currentScratch.betApplied
+              ? `Keep scratching until you hit ${SCRATCH_MATCH_TARGET} matching symbols or clear the ticket.`
+              : `Scratch the 3x3 ticket. Match ${SCRATCH_MATCH_TARGET} identical symbols anywhere to win.`;
+        const showCoating = !currentScratch.resolved && !requiresReplay;
+        const actionMarkup = requiresReplay
+            ? `
+          <div class="gs-game-actions">
+            <button class="gs-primary" type="button" data-action="scratch-refresh">Print Another Ticket</button>
+          </div>
+        `
+            : "";
+
+        return `
+      <div class="gs-game-head">
+        <div>
+          <h3 class="gs-game-title">Scratch the whole 3x3 ticket for a triplet.</h3>
+          <p class="gs-game-subtitle">Nine silver-coated tiles, one deeply unserious quality checkpoint.</p>
+        </div>
+        <div class="gs-mini-scoreboard">
+          <span class="gs-mini-chip">Mandatory bet: ${formatNumber(currentScratch.bet)}</span>
+          <span class="gs-mini-chip">Match ${SCRATCH_MATCH_TARGET} symbols anywhere in the grid</span>
+        </div>
+      </div>
+
+      <div class="gs-scratch-board">
+        ${currentScratch.cards
+            .map(
+                (card) => `
+          <div class="gs-scratch-cell ${!showCoating || card.revealed ? "revealed" : ""}" data-card-index="${card.index}">
+            <div class="gs-scratch-prize">
+              ${renderSlotSymbolMarkup(card.symbol)}
+            </div>
+            ${
+                showCoating
+                    ? `<canvas class="gs-scratch-coating" data-card-index="${card.index}" aria-label="Scratch tile ${card.index + 1}"></canvas>`
+                    : ""
+            }
+            <span class="gs-scratch-tag">Tile ${card.index + 1}</span>
+          </div>
+        `,
+            )
+            .join("")}
+      </div>
+
+      <p class="gs-game-note" id="gsScratchNote">${noteText}</p>
+
+      ${actionMarkup}
+    `;
+    }
+
+    function handleScratchAction(action) {
+        if (action !== "scratch-refresh" || !currentScratch?.mustReplay) {
+            return;
+        }
+
+        resetScratchRound();
+        ui.gameMount.innerHTML = renderScratchGame();
+        initializeCurrentGameUi();
+        ui.overlayStatus.textContent =
+            "Fresh 3x3 ticket printed. Try scraping something the algorithm respects.";
+    }
+
+    function setupScratchCanvases() {
+        if (
+            currentGame?.kind !== "scratch" ||
+            !currentScratch ||
+            currentScratch.mustReplay
+        ) {
+            return;
+        }
+
+        const ratio = Math.max(1, window.devicePixelRatio || 1);
+        [...ui.shadowRoot.querySelectorAll(".gs-scratch-coating")].forEach(
+            (coating) => {
+                const cardIndex = Number.parseInt(
+                    coating.dataset.cardIndex || "-1",
+                    10,
+                );
+                const card = currentScratch.cards[cardIndex];
+                if (!card) {
+                    return;
+                }
+
+                const bounds = coating.getBoundingClientRect();
+                const width = Math.max(1, Math.round(bounds.width * ratio));
+                const height = Math.max(1, Math.round(bounds.height * ratio));
+                coating.width = width;
+                coating.height = height;
+
+                const ctx = coating.getContext("2d");
+                if (!ctx) {
+                    return;
+                }
+
+                card.canvas = coating;
+                card.ctx = ctx;
+                card.coverage = 0;
+                card.sampleTick = 0;
+                card.activePointerId = null;
+                card.lastPoint = null;
+                card.brushRadius = Math.max(
+                    14,
+                    Math.round(SCRATCH_BRUSH_RADIUS * ratio),
+                );
+                paintScratchCoating(card);
+            },
+        );
+    }
+
+    function paintScratchCoating(card) {
+        if (!card?.ctx || !card.canvas) {
+            return;
+        }
+
+        const { ctx, canvas } = card;
+        const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+        gradient.addColorStop(0, "#f3f4f6");
+        gradient.addColorStop(0.42, "#d6dae0");
+        gradient.addColorStop(1, "#aeb7c2");
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.globalAlpha = 0.26;
+        ctx.fillStyle = "#ffffff";
+        for (
+            let stripeX = -canvas.height;
+            stripeX < canvas.width + canvas.height;
+            stripeX += 34
+        ) {
+            ctx.save();
+            ctx.translate(stripeX, 0);
+            ctx.rotate(-0.52);
+            ctx.fillRect(0, 0, 12, canvas.height * 1.9);
+            ctx.restore();
+        }
+
+        ctx.globalAlpha = 0.82;
+        ctx.fillStyle = "rgba(77, 86, 99, 0.88)";
+        ctx.font = `${Math.max(14, Math.round(canvas.width * 0.085))}px "IBM Plex Sans", "Segoe UI", Arial, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("SCRATCH", canvas.width / 2, canvas.height / 2);
+        ctx.globalAlpha = 1;
+    }
+
+    function scratchAtPointer(coating, card, event, forceSample = false) {
+        if (!card?.ctx) {
+            return;
+        }
+
+        const point = getScratchPoint(coating, event);
+        if (!point) {
+            return;
+        }
+
+        const { ctx } = card;
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "rgba(0, 0, 0, 1)";
+        ctx.strokeStyle = "rgba(0, 0, 0, 1)";
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = card.brushRadius * 2.1;
+
+        if (card.lastPoint) {
+            ctx.beginPath();
+            ctx.moveTo(card.lastPoint.x, card.lastPoint.y);
+            ctx.lineTo(point.x, point.y);
+            ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, card.brushRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        card.lastPoint = point;
+        maybeRevealScratchCard(card.index, forceSample);
+    }
+
+    function getScratchPoint(coating, event) {
+        const bounds = coating.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) {
+            return null;
+        }
+
+        return {
+            x: ((event.clientX - bounds.left) / bounds.width) * coating.width,
+            y: ((event.clientY - bounds.top) / bounds.height) * coating.height,
+        };
+    }
+
+    function maybeRevealScratchCard(cardIndex, force = false) {
+        const card = currentScratch?.cards?.[cardIndex];
+        if (!card || card.revealed || !card.ctx || !card.canvas) {
+            return;
+        }
+
+        card.sampleTick += 1;
+        if (!force && card.sampleTick % SCRATCH_SAMPLE_INTERVAL !== 0) {
+            return;
+        }
+
+        const pixels = card.ctx.getImageData(
+            0,
+            0,
+            card.canvas.width,
+            card.canvas.height,
+        ).data;
+        let clearedPixels = 0;
+
+        for (let index = 3; index < pixels.length; index += 4) {
+            if (pixels[index] < 24) {
+                clearedPixels += 1;
+            }
+        }
+
+        card.coverage = clearedPixels / (pixels.length / 4);
+        if (card.coverage >= SCRATCH_COVERAGE_THRESHOLD) {
+            revealScratchCard(cardIndex);
+        }
+    }
+
+    function revealScratchCard(cardIndex) {
+        const card = currentScratch?.cards?.[cardIndex];
+        if (!card || card.revealed) {
+            return;
+        }
+
+        card.revealed = true;
+        card.coverage = 1;
+        card.activePointerId = null;
+        card.lastPoint = null;
+        card.ctx?.clearRect(0, 0, card.canvas?.width || 0, card.canvas?.height || 0);
+        card.canvas?.classList.add("cleared");
+
+        ui.shadowRoot
+            .querySelector(`.gs-scratch-cell[data-card-index="${cardIndex}"]`)
+            ?.classList.add("revealed");
+
+        const revealedCount = currentScratch.cards.filter(
+            (entry) => entry.revealed,
+        ).length;
+        const revealedMatch = findScratchMatch(currentScratch.cards, true);
+        const note = ui.shadowRoot.getElementById("gsScratchNote");
+
+        playTone(330 + revealedCount * 70, 0.05, "triangle", 0.022);
+
+        if (revealedMatch) {
+            currentScratch.resolved = true;
+            resolveScratchRound();
+            return;
+        }
+
+        if (revealedCount < currentScratch.cards.length) {
+            if (note) {
+                const bestProgress = getScratchBestProgress(currentScratch.cards);
+                note.textContent = bestProgress
+                    ? `${revealedCount} of ${currentScratch.cards.length} tiles cleared. Best so far: ${bestProgress.count}/${SCRATCH_MATCH_TARGET} ${bestProgress.symbol.label}.`
+                    : `${revealedCount} of ${currentScratch.cards.length} tiles cleared. Keep digging for a triplet.`;
+            }
+            return;
+        }
+
+        currentScratch.resolved = true;
+        resolveScratchRound();
+    }
+
+    function resolveScratchRound() {
+        if (!currentScratch?.outcome) {
+            return;
+        }
+
+        const outcome = currentScratch.outcome;
+        adjustChips(outcome.delta);
+
+        currentScratch.resultTone = outcome.tone;
+        currentScratch.mustReplay =
+            settings.requireWinToContinue && !outcome.qualifiesForUnlock;
+        currentScratch.resultMessage = currentScratch.mustReplay
+            ? outcome.retryDetail || outcome.detail
+            : outcome.detail;
+        ui.gameMount.innerHTML = renderScratchGame();
+
+        if (currentScratch.mustReplay) {
+            handleNonWinningAttempt(
+                outcome.retryMessage || outcome.message,
+                outcome.tone,
+                "Scratch a winning ticket to get back to Reddit.",
+            );
+            return;
+        }
+
+        resolveCurrentGame(outcome.message, outcome.tone);
+    }
+
+    function rollScratchOutcome() {
+        const roll = Math.random();
+
+        if (roll < 0.05) {
+            return {
+                cards: sampleScratchTripletBoard("silver"),
+                delta: 760,
+                tone: "win",
+                qualifiesForUnlock: true,
+                message:
+                    "Three silvers found. Gamebleit mistakes reflective surfaces for skill.",
+                detail:
+                    "A silver triplet showed up on the ticket, which Gamebleit considers elite discernment.",
+            };
+        }
+
+        if (roll < 0.22) {
+            return {
+                cards: sampleScratchTripletBoard("gold"),
+                delta: 360,
+                tone: "win",
+                qualifiesForUnlock: true,
+                message:
+                    "Three gold symbols. Enough fake prestige to reopen the thread.",
+                detail:
+                    "You found a gold triplet and immediately received the wrong amount of confidence.",
+            };
+        }
+
+        if (roll < 0.56) {
+            return {
+                cards: sampleScratchNoTripletBoard(),
+                delta: 90,
+                tone: "neutral",
+                qualifiesForUnlock: false,
+                message:
+                    "Pairs everywhere, triplets nowhere. Gamebleit paid consolation chips and withheld dignity.",
+                detail:
+                    "The ticket flirted with a match but never delivered the full three-symbol miracle.",
+                retryMessage:
+                    "Close, but not close enough. The ticket paid a little and still wants a real triplet.",
+                retryDetail:
+                    "Near misses still do not count as parole while Win To Continue is enabled.",
+            };
+        }
+
+        return {
+            cards: sampleScratchNoTripletBoard(),
+            delta: 0,
+            tone: "lose",
+            qualifiesForUnlock: false,
+            message:
+                "No triplet. The coating hid disappointment and little else.",
+            detail:
+                "Nine tiles later, the ticket still failed to produce three of the same symbol.",
+            retryMessage:
+                "No triplet. Scratch a winning ticket before Reddit reopens.",
+            retryDetail:
+                "Still no triplet. The thread stays locked until you scratch something useful.",
+        };
+    }
+
+    function sampleScratchTripletBoard(symbolId) {
+        const tripletSymbol = getSlotSymbol(symbolId);
+        const fillerPool = shuffleScratchSymbols(
+            slotSymbols.filter((symbol) => symbol.id !== symbolId),
+        );
+        const duplicateFiller = fillerPool[0];
+
+        return shuffleScratchSymbols([
+            tripletSymbol,
+            tripletSymbol,
+            tripletSymbol,
+            duplicateFiller,
+            duplicateFiller,
+            ...fillerPool.slice(1),
+        ]).slice(0, SCRATCH_TILE_COUNT);
+    }
+
+    function sampleScratchNoTripletBoard() {
+        const shuffledSymbols = shuffleScratchSymbols(slotSymbols);
+
+        return shuffleScratchSymbols([
+            shuffledSymbols[0],
+            shuffledSymbols[0],
+            shuffledSymbols[1],
+            shuffledSymbols[1],
+            shuffledSymbols[2],
+            shuffledSymbols[2],
+            shuffledSymbols[3],
+            shuffledSymbols[4],
+            shuffledSymbols[5],
+        ]).slice(0, SCRATCH_TILE_COUNT);
+    }
+
+    function findScratchMatch(cards, revealedOnly = false) {
+        for (const entry of summarizeScratchSymbols(cards, revealedOnly).values()) {
+            if (entry.count >= SCRATCH_MATCH_TARGET) {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    function getScratchBestProgress(cards) {
+        const progress = [...summarizeScratchSymbols(cards, true).values()].sort(
+            (left, right) =>
+                right.count - left.count ||
+                left.symbol.label.localeCompare(right.symbol.label),
+        );
+
+        return progress[0] || null;
+    }
+
+    function summarizeScratchSymbols(cards, revealedOnly = false) {
+        const summary = new Map();
+
+        cards.forEach((card) => {
+            if (!card?.symbol || (revealedOnly && !card.revealed)) {
+                return;
+            }
+
+            const existing = summary.get(card.symbol.id) || {
+                symbol: card.symbol,
+                count: 0,
+            };
+            existing.count += 1;
+            summary.set(card.symbol.id, existing);
+        });
+
+        return summary;
+    }
+
+    function shuffleScratchSymbols(cards) {
+        const shuffled = [...cards];
+
+        for (let index = shuffled.length - 1; index > 0; index -= 1) {
+            const swapIndex = randomInt(0, index);
+            [shuffled[index], shuffled[swapIndex]] = [
+                shuffled[swapIndex],
+                shuffled[index],
+            ];
+        }
+
+        return shuffled;
     }
 
     function buildRouletteGame() {
@@ -2062,6 +2680,10 @@
                 if (currentBlackjack?.mustReplay) {
                     currentBlackjack.mustReplay = false;
                     ui.gameMount.innerHTML = renderBlackjack();
+                }
+                if (currentScratch?.mustReplay) {
+                    currentScratch.mustReplay = false;
+                    ui.gameMount.innerHTML = renderScratchGame();
                 }
                 disableResolvedGameControls();
                 ui.overlayStatus.textContent =
