@@ -1,0 +1,14 @@
+{
+    "extends": "@vue/tsconfig/tsconfig.dom.json",
+    "compilerOptions": {
+        "noImplicitOverride": true,
+        "noImplicitThis": true,
+        "sourceMap": true,
+        "paths": {
+            "@/*": ["./src/js/*"],
+            "~/*": ["./src/assets/*"]
+        },
+        "types": ["chrome"]
+    },
+    "exclude": ["dist"]
+}

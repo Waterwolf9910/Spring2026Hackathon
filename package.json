@@ -1,0 +1,30 @@
+{
+    "name": "extension_base",
+    "packageManager": "yarn@4.13.0",
+    "private": true,
+    "type": "module",
+    "devDependencies": {
+        "@types/chrome": "^0.1.38",
+        "@types/node": "^25.5.0",
+        "@vitejs/plugin-vue": "^6.0.5",
+        "@vitejs/plugin-vue-jsx": "^5.1.5",
+        "@vue/tsconfig": "^0.9.1",
+        "typescript": "^6.0.2",
+        "vite": "^8.0.3",
+        "vite-plugin-vue-devtools": "^8.1.1",
+        "vue-tsc": "^3.2.6"
+    },
+    "dependencies": {
+        "@tailwindcss/vite": "^4.2.2",
+        "@tsconfig/node24": "^24.0.4",
+        "pinia": "^3.0.4",
+        "tailwindcss": "^4.2.2",
+        "vue": "^3.5.31",
+        "vue-router": "^5.0.4"
+    },
+    "scripts": {
+        "dev": "vite",
+        "preview": "vite preview",
+        "build-only": "vite build"
+    }
+}

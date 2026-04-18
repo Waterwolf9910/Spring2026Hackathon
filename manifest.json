@@ -1,0 +1,23 @@
+{
+    "$schema": "https://json.schemastore.org/chrome-manifest.json",
+    "version": "0.1.0",
+    "manifest_version": 3,
+    "name": "Base",
+    "icons": {
+        "16": "~/vue.ico",
+        "48": "~/vue.ico"
+    },
+    "content_scripts": [
+        {
+            "matches": ["https://reddit.com/*"],
+            "run_at": "document_idle",
+            "js": ["@/ga"]
+        }
+    ],
+    "action": {
+        "default_popup": "popup.html",
+        "default_icon": {
+            "32": "~/vue.png"
+        }
+    }
+}
