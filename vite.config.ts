@@ -114,15 +114,16 @@ export default defineConfig({
                     handler(id) {
                         if (id == deps_id + '-resolved.js') {
                             let code = Object.keys(deps)
-                                .map((v, i) => `import import_${i} from "${v}?no-inline"`)
+                                .map((v, i) => `import("${v}?no-inline")`)
                                 .join('\n') +
-                            '\n\nexport default {\n' +
-                            Object.keys(deps)
-                                .map((v, i) => `    import_${i},`).join('\n') +
-                            '\n}'
+                            '\n\n' //+
+                            // 'export default {\n' +
+                            // Object.keys(deps)
+                            //     .map((v, i) => `    import_${i},`).join('\n') +
+                            // '\n}'
                             console.log(code)
                             return {
-                                moduleType: 'js',
+                                moduleType: 'ts',
                                 code,
                                 invalidate,
                                 packageJsonPath,
@@ -134,6 +135,7 @@ export default defineConfig({
                 },
                 configureServer: (vite_server) => {
                     manifest_base = createManifest()
+                    debugger
                     updateDeps(manifest_base)
                     vite_server.middlewares.use((req, res, next) => {
                         if (req.url?.endsWith('manifest.json')) {
@@ -155,7 +157,8 @@ export default defineConfig({
                         }
                         if (data.obj.type == 'asset') {
                             for (let o_file_name of data.obj.originalFileNames) {
-                                let replace = deps[o_file_name.replace(/^assets/, '~').replace(/^src/, '@')]
+                                let replace = deps[o_file_name.replace(/^assets/, '~')]
+                                    //.replace(/^src/, '@')]
                                 if (!replace) {
                                     continue;
                                 }
@@ -166,6 +169,18 @@ export default defineConfig({
                                 break;
                             }
                             continue
+                        } else if (data.obj.type == "chunk") {  
+                            if (!data.obj.facadeModuleId) {
+                                return;
+                            }
+                            let replace = deps[data.obj.facadeModuleId!.replace(root, '').replace(/^\/?js/, '@').replace(/\?.*/, '')];
+                            if (!replace) {
+                                continue;
+                            }
+                            for (let key of replace) {
+                                rewrite[key] = data.obj.fileName
+                            }
+                            ++cur_length
                         }
                     }
                     this.emitFile({

@@ -11,7 +11,7 @@
         {
             "matches": ["https://reddit.com/*"],
             "run_at": "document_idle",
-            "js": ["@/ga"]
+            "js": ["@/content_scripts/Main.vue.ts"]
         }
     ],
     "action": {

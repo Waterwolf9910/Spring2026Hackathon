@@ -1218,6 +1218,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"animejs@npm:^4.3.6":
+  version: 4.3.6
+  resolution: "animejs@npm:4.3.6"
+  checksum: 10c0/d430ce275ba175c67c8c9a1f4d6c6c7df2ab374f062f895fa928016c9a6865801f4c6b11210718c6b87ff1c63d0ed5ef2405325a47fa0e8bcf4850754be09adb
+  languageName: node
+  linkType: hard
+
 "ansis@npm:^4.1.0":
   version: 4.2.0
   resolution: "ansis@npm:4.2.0"
@@ -1499,6 +1506,7 @@ __metadata:
     "@vitejs/plugin-vue": "npm:^6.0.5"
     "@vitejs/plugin-vue-jsx": "npm:^5.1.5"
     "@vue/tsconfig": "npm:^0.9.1"
+    animejs: "npm:^4.3.6"
     pinia: "npm:^3.0.4"
     tailwindcss: "npm:^4.2.2"
     typescript: "npm:^6.0.2"
