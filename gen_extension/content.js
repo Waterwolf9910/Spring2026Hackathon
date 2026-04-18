@@ -25,13 +25,14 @@
     nextInterruptionCountdown: null
   };
 
+  const SLOT_ASSET_EXTENSIONS = ["png", "jpg", "jpeg", "webp"];
   const slotSymbols = [
-    { id: "up", label: "UP", assetUrl: chrome.runtime.getURL("assets/slots/up.png") },
-    { id: "gold", label: "GOLD", assetUrl: chrome.runtime.getURL("assets/slots/gold.png") },
-    { id: "mod", label: "MOD", assetUrl: chrome.runtime.getURL("assets/slots/mod.png") },
-    { id: "karma", label: "KARMA", assetUrl: chrome.runtime.getURL("assets/slots/karma.png") },
-    { id: "snoo", label: "SNOO", assetUrl: chrome.runtime.getURL("assets/slots/snoo.png") },
-    { id: "cope", label: "COPE", assetUrl: chrome.runtime.getURL("assets/slots/cope.png") }
+    buildSlotSymbol("up", "UP"),
+    buildSlotSymbol("gold", "GOLD"),
+    buildSlotSymbol("mod", "MOD"),
+    buildSlotSymbol("silver", "SILVER"),
+    buildSlotSymbol("snoo", "SNOO"),
+    buildSlotSymbol("down", "DOWN")
   ];
   const slotSymbolById = new Map(slotSymbols.map((symbol) => [symbol.id, symbol]));
   const rouletteSegments = [
@@ -205,6 +206,17 @@
   function handleGameAssetError(event) {
     const image = event.target;
     if (!(image instanceof HTMLImageElement) || !image.classList.contains("gs-slot-symbol-image")) {
+      return;
+    }
+
+    const symbolId = image.dataset.symbolId || image.closest(".gs-slot-symbol")?.dataset.symbolId || "";
+    const symbol = getSlotSymbol(symbolId);
+    const currentAttempt = Number.parseInt(image.dataset.assetAttempt || "0", 10);
+    const nextAttempt = currentAttempt + 1;
+
+    if (symbol?.assetCandidates && nextAttempt < symbol.assetCandidates.length) {
+      image.dataset.assetAttempt = String(nextAttempt);
+      image.src = symbol.assetCandidates[nextAttempt];
       return;
     }
 
@@ -540,11 +552,11 @@
 
     if (roll < 0.04) {
       return {
-        reels: [getSlotSymbol("karma"), getSlotSymbol("karma"), getSlotSymbol("karma")],
+        reels: [getSlotSymbol("silver"), getSlotSymbol("silver"), getSlotSymbol("silver")],
         delta: 720,
         won: true,
-        message: "Jackpot. CasinoMod showered you with premium-grade fake karma.",
-        detail: "You hit the all-karma line and immediately learned the wrong lesson."
+        message: "Jackpot. CasinoMod showered you with premium-grade fake silver.",
+        detail: "You hit the all-silver line and immediately learned the wrong lesson."
       };
     }
 
@@ -560,7 +572,7 @@
 
     if (roll < 0.38) {
       return {
-        reels: [getSlotSymbol("mod"), getSlotSymbol("mod"), getSlotSymbol("cope")],
+        reels: [getSlotSymbol("mod"), getSlotSymbol("mod"), getSlotSymbol("down")],
         delta: 60,
         won: true,
         message: "Tiny payout. A suspiciously effective amount of encouragement.",
@@ -595,6 +607,19 @@
     return slotSymbols[randomInt(0, slotSymbols.length - 1)];
   }
 
+  function buildSlotSymbol(symbolId, label) {
+    const assetCandidates = SLOT_ASSET_EXTENSIONS.map((extension) =>
+      chrome.runtime.getURL(`assets/slots/${symbolId}.${extension}`)
+    );
+
+    return {
+      id: symbolId,
+      label,
+      assetUrl: assetCandidates[0],
+      assetCandidates
+    };
+  }
+
   function getSlotSymbol(symbolId) {
     return slotSymbolById.get(symbolId) || slotSymbols[0];
   }
@@ -611,7 +636,7 @@
 
     return `
       <div class="gs-slot-symbol" data-symbol-id="${symbol.id}">
-        <img class="gs-slot-symbol-image" src="${symbol.assetUrl}" alt="${symbol.label}">
+        <img class="gs-slot-symbol-image" src="${symbol.assetUrl}" alt="${symbol.label}" data-symbol-id="${symbol.id}" data-asset-attempt="0">
         <span class="gs-slot-symbol-label">${symbol.label}</span>
       </div>
     `;
