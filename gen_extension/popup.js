@@ -61,6 +61,17 @@
     renderSettings(settings);
     renderState(state);
 
+    [
+      elements.enabledToggle,
+      elements.requireWinToggle,
+      elements.lockoutToggle,
+      elements.minInterval,
+      elements.maxInterval,
+      elements.lockDurationMinutes
+    ].forEach((element) => {
+      element.addEventListener("change", saveSettings);
+    });
+
     elements.lockoutToggle.addEventListener("change", syncLockDurationAvailability);
     elements.saveButton.addEventListener("click", saveSettings);
     elements.resetButton.addEventListener("click", resetStats);

@@ -6,7 +6,7 @@ The live product now lives in [`extension/`](./extension/).
 
 ## Reddit Extension
 
-The Reddit-first extension is defined in [extension/manifest.json](./extension/manifest.json) and injects a Reddit-themed CasinoMod overlay into `reddit.com`.
+The Reddit-first extension is defined in [extension/manifest.json](./extension/manifest.json) and injects a Reddit-themed Gamebleit overlay into `reddit.com`.
 
 Current behavior:
 
