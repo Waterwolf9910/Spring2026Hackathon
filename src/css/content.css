@@ -1,0 +1,616 @@
+:host {
+  all: initial;
+}
+
+.gs-shell,
+.gs-shell * {
+  box-sizing: border-box;
+  font-family: "IBM Plex Sans", "Segoe UI", Arial, sans-serif;
+}
+
+.gs-shell {
+  --gs-bg: #ffffff;
+  --gs-bg-soft: #f6f7f8;
+  --gs-bg-strong: #ffffff;
+  --gs-border: #d7dadc;
+  --gs-border-soft: #eceeef;
+  --gs-border-strong: #c8ccd0;
+  --gs-text: #1c1c1c;
+  --gs-muted: #787c7e;
+  --gs-accent: #ff4500;
+  --gs-accent-deep: #d93a00;
+  --gs-blue: #0079d3;
+  --gs-overlay: rgba(28, 28, 28, 0.58);
+  --gs-shadow-soft: 0 8px 30px rgba(26, 26, 27, 0.18);
+  --gs-shadow-strong: 0 20px 80px rgba(26, 26, 27, 0.28);
+  --gs-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+  --gs-toast-shadow: 0 12px 40px rgba(26, 26, 27, 0.16);
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+
+.gs-shell[data-theme="dark"] {
+  --gs-bg: #1a1a1b;
+  --gs-bg-soft: #272729;
+  --gs-bg-strong: #151516;
+  --gs-border: #343536;
+  --gs-border-soft: #3a3b3c;
+  --gs-border-strong: #4a4d50;
+  --gs-text: #d7dadc;
+  --gs-muted: #818384;
+  --gs-accent: #ff4500;
+  --gs-accent-deep: #ff6a31;
+  --gs-blue: #4fbcff;
+  --gs-overlay: rgba(6, 6, 7, 0.72);
+  --gs-shadow-soft: 0 12px 36px rgba(0, 0, 0, 0.44);
+  --gs-shadow-strong: 0 24px 90px rgba(0, 0, 0, 0.6);
+  --gs-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --gs-toast-shadow: 0 16px 48px rgba(0, 0, 0, 0.42);
+}
+
+.gs-launcher {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 188px;
+  padding: 12px 14px;
+  border: 1px solid var(--gs-border);
+  border-radius: 14px;
+  background: var(--gs-bg);
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-soft);
+  pointer-events: auto;
+  cursor: pointer;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+
+.gs-launcher:hover {
+  transform: translateY(-1px);
+}
+
+.gs-launcher-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.gs-launcher-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #46a758;
+}
+
+.gs-launcher-meta {
+  color: var(--gs-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gs-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding: 24px 16px;
+  background: var(--gs-overlay);
+  pointer-events: auto;
+  overflow-y: auto;
+}
+
+.gs-hidden {
+  display: none;
+}
+
+.gs-modal {
+  width: min(100%, 760px);
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  padding: 18px;
+  border: 1px solid var(--gs-border);
+  border-radius: 18px;
+  background: var(--gs-bg);
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-strong);
+  overflow-y: auto;
+}
+
+.gs-modal-head,
+.gs-modal-footer,
+.gs-game-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 16px;
+}
+
+.gs-label {
+  margin: 0 0 6px;
+  color: var(--gs-accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gs-modal h2,
+.gs-game-title {
+  margin: 0;
+}
+
+.gs-modal h2 {
+  font-size: 30px;
+  line-height: 1.05;
+}
+
+.gs-chipbox,
+.gs-mini-chip {
+  padding: 10px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-bg-soft);
+}
+
+.gs-chipbox span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--gs-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.gs-chipbox strong {
+  display: block;
+  font-size: 18px;
+}
+
+.gs-copy,
+.gs-modal-footer p,
+.gs-game-subtitle,
+.gs-game-note,
+.gs-stats-pill {
+  color: var(--gs-muted);
+}
+
+.gs-copy {
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.gs-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.gs-stats-pill {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--gs-bg-soft);
+  border: 1px solid var(--gs-border-soft);
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gs-game-shell {
+  padding: 16px;
+  border: 1px solid var(--gs-border-soft);
+  border-radius: 14px;
+  background: var(--gs-bg-soft);
+}
+
+.gs-lockout-shell {
+  display: grid;
+  gap: 14px;
+}
+
+.gs-lockout-card {
+  padding: 16px;
+  border: 1px solid var(--gs-border);
+  border-radius: 12px;
+  background: var(--gs-bg-strong);
+}
+
+.gs-lockout-kicker {
+  margin: 0 0 8px;
+  color: var(--gs-accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gs-lockout-message {
+  margin: 0;
+  color: var(--gs-text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.gs-game-title {
+  font-size: 22px;
+}
+
+.gs-game-subtitle,
+.gs-game-note {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.gs-mini-scoreboard,
+.gs-slot-reels,
+.gs-roulette-choices,
+.gs-blackjack-hands,
+.gs-cards-row,
+.gs-game-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.gs-mini-scoreboard,
+.gs-roulette-choices,
+.gs-cards-row,
+.gs-game-actions {
+  flex-wrap: wrap;
+}
+
+.gs-slot-reels {
+  justify-content: center;
+  margin: 16px 0 12px;
+}
+
+.gs-reel {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 104px;
+  border-radius: 14px;
+  border: 1px solid var(--gs-border-strong);
+  background: var(--gs-bg-strong);
+  color: var(--gs-accent-deep);
+  font-size: 16px;
+  font-weight: 800;
+  box-shadow: var(--gs-card-shadow);
+}
+
+.gs-slot-symbol {
+  width: 100%;
+  height: 100%;
+  padding: 10px 8px;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.gs-slot-symbol-image {
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
+  display: block;
+}
+
+.gs-slot-symbol-label,
+.gs-reel-placeholder {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+}
+
+.gs-slot-symbol.image-missing .gs-slot-symbol-label,
+.gs-reel-placeholder {
+  font-size: 16px;
+}
+
+.gs-reel.spinning {
+  animation: gs-flicker 180ms linear infinite;
+}
+
+.gs-roulette-wheel-wrap {
+  width: min(280px, calc(100vw - 180px), calc(100vh - 430px));
+  margin: 12px auto;
+  position: relative;
+}
+
+.gs-roulette-wheel {
+  width: 100%;
+  aspect-ratio: 1;
+  position: relative;
+  transform: rotate(0deg);
+  transform-origin: center;
+  will-change: transform;
+  border: 10px solid var(--gs-bg-strong);
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      #ff5a5a 0deg 24deg,
+      #2f3136 24deg 48deg,
+      #ff5a5a 48deg 72deg,
+      #2f3136 72deg 96deg,
+      #1f9d55 96deg 120deg,
+      #ff5a5a 120deg 144deg,
+      #2f3136 144deg 168deg,
+      #ff5a5a 168deg 192deg,
+      #2f3136 192deg 216deg,
+      #1f9d55 216deg 240deg,
+      #ff5a5a 240deg 264deg,
+      #2f3136 264deg 288deg,
+      #ff5a5a 288deg 312deg,
+      #2f3136 312deg 336deg,
+      #ff5a5a 336deg 360deg
+    );
+  transition: transform 3.2s cubic-bezier(0.11, 0.72, 0.08, 1);
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.12);
+}
+
+.gs-roulette-wheel::before {
+  content: "";
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-bg-strong);
+}
+
+.gs-roulette-pointer {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  border-left: 12px solid transparent;
+  border-right: 12px solid transparent;
+  border-top: 18px solid var(--gs-accent);
+}
+
+.gs-blackjack-hands {
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+
+.gs-blackjack-hands .gs-cards-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.gs-hand-block {
+  padding: 12px;
+  border: 1px solid var(--gs-border);
+  border-radius: 12px;
+  background: var(--gs-bg-strong);
+}
+
+.gs-hand-label {
+  margin: 0 0 10px;
+  color: var(--gs-muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.gs-card-face {
+  width: 68px;
+  min-height: 90px;
+  padding: 8px;
+  border: 1px solid var(--gs-border-strong);
+  border-radius: 10px;
+  background: var(--gs-bg-strong);
+  color: var(--gs-text);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-weight: 800;
+}
+
+.gs-card-face.back {
+  background:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 69, 0, 0.12) 0,
+      rgba(255, 69, 0, 0.12) 6px,
+      rgba(255, 106, 49, 0.2) 6px,
+      rgba(255, 106, 49, 0.2) 12px
+    ),
+    var(--gs-bg-strong);
+  color: var(--gs-accent-deep);
+}
+
+.gs-card-rank {
+  font-size: 15px;
+}
+
+.gs-card-suit {
+  align-self: end;
+  font-size: 18px;
+}
+
+.gs-button,
+.gs-primary,
+.gs-choice {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.gs-button,
+.gs-choice {
+  background: var(--gs-bg-strong);
+  color: var(--gs-blue);
+  border-color: var(--gs-border);
+}
+
+.gs-primary {
+  background: var(--gs-accent);
+  color: #ffffff;
+}
+
+.gs-choice[data-choice="red"].active {
+  background: rgba(201, 42, 42, 0.14);
+  border-color: rgba(201, 42, 42, 0.34);
+  color: #ff8787;
+}
+
+.gs-choice[data-choice="black"].active {
+  background: rgba(173, 181, 189, 0.16);
+  border-color: rgba(173, 181, 189, 0.3);
+  color: var(--gs-text);
+}
+
+.gs-choice[data-choice="green"].active {
+  background: rgba(8, 127, 91, 0.14);
+  border-color: rgba(8, 127, 91, 0.34);
+  color: #63e6be;
+}
+
+.gs-button:disabled,
+.gs-primary:disabled,
+.gs-choice:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gs-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 116px;
+  max-width: 320px;
+  padding: 12px 14px;
+  border: 1px solid var(--gs-border);
+  border-left: 4px solid var(--gs-accent);
+  border-radius: 12px;
+  background: var(--gs-bg);
+  color: var(--gs-text);
+  box-shadow: var(--gs-toast-shadow);
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.gs-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes gs-flicker {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+
+  50% {
+    transform: translateY(2px);
+    opacity: 0.72;
+  }
+
+  100% {
+    transform: translateY(-1px);
+    opacity: 1;
+  }
+}
+
+@media (max-width: 768px) {
+  .gs-launcher {
+    width: 164px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .gs-modal {
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    padding: 14px;
+  }
+
+  .gs-modal-head,
+  .gs-modal-footer,
+  .gs-game-head {
+    flex-direction: column;
+    align-items: start;
+  }
+
+  .gs-reel {
+    width: 82px;
+    height: 92px;
+  }
+
+  .gs-slot-symbol-image {
+    width: 46px;
+    height: 46px;
+  }
+
+  .gs-card-face {
+    width: 66px;
+    min-height: 90px;
+  }
+
+  .gs-roulette-wheel-wrap {
+    width: min(240px, calc(100vw - 88px), calc(100vh - 420px));
+  }
+}
+
+@media (max-height: 920px) {
+  .gs-overlay {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .gs-game-shell {
+    padding: 14px;
+  }
+
+  .gs-blackjack-hands {
+    gap: 6px;
+    margin: 12px 0 8px;
+  }
+
+  .gs-hand-block {
+    padding: 10px;
+  }
+
+  .gs-card-face {
+    width: 60px;
+    min-height: 82px;
+    padding: 7px;
+  }
+
+  .gs-card-rank {
+    font-size: 14px;
+  }
+
+  .gs-card-suit {
+    font-size: 17px;
+  }
+}
