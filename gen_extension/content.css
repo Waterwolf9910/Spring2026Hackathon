@@ -577,8 +577,21 @@
 .gs-button:disabled,
 .gs-primary:disabled,
 .gs-choice:disabled {
-  opacity: 0.55;
+  opacity: 1;
   cursor: default;
+  pointer-events: none;
+}
+
+.gs-button:disabled,
+.gs-choice:disabled {
+  background: var(--gs-bg-soft);
+  color: var(--gs-muted);
+  border-color: var(--gs-border-strong);
+}
+
+.gs-primary:disabled {
+  background: var(--gs-border-strong);
+  color: var(--gs-text);
 }
 
 .gs-toast {

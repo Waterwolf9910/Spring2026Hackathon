@@ -190,7 +190,7 @@
 
           <div class="gs-modal-footer">
             <p id="gsOverlayStatus">The thread is locked until you play.</p>
-            <button class="gs-primary gs-hidden" id="gsContinueButton" type="button">Return To Reddit</button>
+            <button class="gs-primary gs-hidden" id="gsContinueButton" type="button" disabled>Return To Reddit</button>
           </div>
         </section>
       </div>
@@ -494,7 +494,11 @@
 
         ui.overlay.classList.remove("gs-hidden");
         ui.overlay.setAttribute("aria-hidden", "false");
-        ui.continueButton.classList.add("gs-hidden");
+        setContinueButtonState({
+            visible:
+                settings.requireWinToContinue && currentGame.kind !== "lockout",
+            enabled: false,
+        });
         ui.overlayTitle.textContent = currentGame.title;
         ui.overlayCopy.textContent = `This ${community} thread is temporarily hidden behind a Gamebleit engagement checkpoint. Play ${currentGame.title.toLowerCase()} to keep scrolling.`;
         ui.overlayStatus.textContent = currentGame.status;
@@ -530,6 +534,7 @@
         ui.overlayStatus.textContent = "The thread is locked until you play.";
         ui.gameMount.innerHTML = "";
         ui.modal.scrollTop = 0;
+        setContinueButtonState({ visible: false, enabled: false });
 
         document.documentElement.style.overflow = "";
         document.body.style.overflow = "";
@@ -639,7 +644,7 @@
 
         ui.overlay.classList.remove("gs-hidden");
         ui.overlay.setAttribute("aria-hidden", "false");
-        ui.continueButton.classList.add("gs-hidden");
+        setContinueButtonState({ visible: false, enabled: false });
         ui.overlayTitle.textContent = "Karma Bankruptcy";
         ui.overlayCopy.textContent = `You ran out of karma chips. Reddit is locked until ${formatUnlockTime(state.siteLockedUntil)}.`;
         ui.overlayStatus.textContent =
@@ -713,7 +718,7 @@
         currentScratch = null;
         ui.overlay.classList.add("gs-hidden");
         ui.overlay.setAttribute("aria-hidden", "true");
-        ui.continueButton.classList.add("gs-hidden");
+        setContinueButtonState({ visible: false, enabled: false });
         ui.overlayStatus.textContent = "The thread is locked until you play.";
         ui.gameMount.innerHTML = "";
         ui.modal.scrollTop = 0;
@@ -729,6 +734,19 @@
         window.requestAnimationFrame(() => {
             setupScratchCanvases();
         });
+    }
+
+    function setContinueButtonState({ visible, enabled }) {
+        if (!ui?.continueButton) {
+            return;
+        }
+
+        ui.continueButton.classList.toggle("gs-hidden", !visible);
+        ui.continueButton.disabled = !enabled;
+        ui.continueButton.setAttribute(
+            "aria-disabled",
+            enabled ? "false" : "true",
+        );
     }
 
     function handleGameAction(event) {
@@ -1934,7 +1952,7 @@
         currentGame.locked = false;
         disableResolvedGameControls();
         ui.overlayStatus.textContent = message;
-        ui.continueButton.classList.remove("gs-hidden");
+        setContinueButtonState({ visible: true, enabled: true });
         updateUi();
         queueStateSave();
         revealContinueButton();
@@ -2319,7 +2337,7 @@
         currentGame.waitingForWin = false;
         disableResolvedGameControls();
         ui.overlayStatus.textContent = message;
-        ui.continueButton.classList.remove("gs-hidden");
+        setContinueButtonState({ visible: true, enabled: true });
         updateUi();
         queueStateSave();
         revealContinueButton();
@@ -2336,7 +2354,7 @@
 
         currentGame.locked = true;
         currentGame.waitingForWin = true;
-        ui.continueButton.classList.add("gs-hidden");
+        setContinueButtonState({ visible: true, enabled: false });
         ui.overlayStatus.textContent = `${message} ${retryMessage}`;
         updateUi();
         queueStateSave();
@@ -2688,7 +2706,7 @@
                 disableResolvedGameControls();
                 ui.overlayStatus.textContent =
                     "Win requirement disabled. You can return to Reddit.";
-                ui.continueButton.classList.remove("gs-hidden");
+                setContinueButtonState({ visible: true, enabled: true });
                 revealContinueButton();
             }
 
