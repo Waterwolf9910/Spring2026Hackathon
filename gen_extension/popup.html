@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>GambleSlop</title>
+    <title>Gambleit</title>
     <link rel="stylesheet" href="./popup.css">
   </head>
   <body>
     <main class="popup-shell">
       <section class="hero-card">
         <p class="eyebrow">Reddit Mode</p>
-        <h1>GambleSlop</h1>
+        <h1>Gambleit</h1>
         <p class="hero-copy">
           CasinoMod is active on desktop Reddit and interrupts a browsing streak every few posts.
         </p>
@@ -30,20 +30,50 @@
 
         <div class="panel-row">
           <div>
-            <h2>Interruption Window</h2>
-            <p>CasinoMod will interrupt after a random number of new viewed posts in this range.</p>
+            <h2>Posts Before Checkpoint</h2>
+            <p>CasinoMod will interrupt after a random number of newly viewed posts in this range. Set both values the same for an exact count.</p>
           </div>
         </div>
 
         <div class="interval-grid">
           <label>
             <span>Minimum</span>
-            <input id="minInterval" type="number" min="1" max="10" step="1">
+            <input id="minInterval" type="number" min="1" max="100" step="1">
           </label>
           <label>
             <span>Maximum</span>
-            <input id="maxInterval" type="number" min="1" max="10" step="1">
+            <input id="maxInterval" type="number" min="1" max="100" step="1">
           </label>
+        </div>
+
+        <div class="panel-row toggle-row">
+          <div>
+            <h2>Win To Continue</h2>
+            <p>When enabled, losing no longer lets you return to Reddit. You have to actually win the checkpoint game.</p>
+          </div>
+          <label class="switch">
+            <input id="requireWinToggle" type="checkbox">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="panel-row toggle-row">
+          <div>
+            <h2>Token Lockout</h2>
+            <p>When enabled, running out of karma chips locks Reddit for a cooldown instead of issuing a bailout. Off by default for testing.</p>
+          </div>
+          <label class="switch">
+            <input id="lockoutToggle" type="checkbox">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="field-stack">
+          <label>
+            <span>Lock Duration (minutes)</span>
+            <input id="lockDurationMinutes" type="number" min="1" max="1440" step="1">
+          </label>
+          <p>You can set this anytime. It only takes effect when Token Lockout is enabled.</p>
         </div>
 
         <div class="button-row">
@@ -70,6 +100,10 @@
           <article class="stat-card">
             <span>Best Streak</span>
             <strong id="streakValue">0</strong>
+          </article>
+          <article class="stat-card">
+            <span>Lockout</span>
+            <strong id="lockValue">Off</strong>
           </article>
         </div>
       </section>

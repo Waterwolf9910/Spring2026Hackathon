@@ -98,8 +98,9 @@
   position: fixed;
   inset: 0;
   display: grid;
-  place-items: center;
-  padding: 16px;
+  justify-items: center;
+  align-items: start;
+  padding: 24px 16px;
   background: var(--gs-overlay);
   pointer-events: auto;
   overflow-y: auto;
@@ -111,7 +112,8 @@
 
 .gs-modal {
   width: min(100%, 760px);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   padding: 18px;
   border: 1px solid var(--gs-border);
   border-radius: 18px;
@@ -212,6 +214,35 @@
   background: var(--gs-bg-soft);
 }
 
+.gs-lockout-shell {
+  display: grid;
+  gap: 14px;
+}
+
+.gs-lockout-card {
+  padding: 16px;
+  border: 1px solid var(--gs-border);
+  border-radius: 12px;
+  background: var(--gs-bg-strong);
+}
+
+.gs-lockout-kicker {
+  margin: 0 0 8px;
+  color: var(--gs-accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gs-lockout-message {
+  margin: 0;
+  color: var(--gs-text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 .gs-game-title {
   font-size: 22px;
 }
@@ -293,11 +324,19 @@
   animation: gs-flicker 180ms linear infinite;
 }
 
-.gs-roulette-wheel {
+.gs-roulette-wheel-wrap {
   width: min(280px, calc(100vw - 180px), calc(100vh - 430px));
-  aspect-ratio: 1;
   margin: 12px auto;
   position: relative;
+}
+
+.gs-roulette-wheel {
+  width: 100%;
+  aspect-ratio: 1;
+  position: relative;
+  transform: rotate(0deg);
+  transform-origin: center;
+  will-change: transform;
   border: 10px solid var(--gs-bg-strong);
   border-radius: 50%;
   background:
@@ -331,12 +370,15 @@
   background: var(--gs-bg-strong);
 }
 
-.gs-roulette-wheel::after {
-  content: "";
+.gs-roulette-pointer {
   position: absolute;
   top: -14px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
+  width: 0;
+  height: 0;
   border-left: 12px solid transparent;
   border-right: 12px solid transparent;
   border-top: 18px solid var(--gs-accent);
@@ -344,11 +386,20 @@
 
 .gs-blackjack-hands {
   flex-direction: column;
-  margin: 16px 0 12px;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+
+.gs-blackjack-hands .gs-cards-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
 }
 
 .gs-hand-block {
-  padding: 14px;
+  padding: 12px;
   border: 1px solid var(--gs-border);
   border-radius: 12px;
   background: var(--gs-bg-strong);
@@ -364,9 +415,9 @@
 }
 
 .gs-card-face {
-  width: 74px;
-  min-height: 98px;
-  padding: 10px;
+  width: 68px;
+  min-height: 90px;
+  padding: 8px;
   border: 1px solid var(--gs-border-strong);
   border-radius: 10px;
   background: var(--gs-bg-strong);
@@ -391,12 +442,12 @@
 }
 
 .gs-card-rank {
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .gs-card-suit {
   align-self: end;
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .gs-button,
@@ -498,7 +549,8 @@
   }
 
   .gs-modal {
-    max-height: calc(100vh - 24px);
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
     padding: 14px;
   }
 
@@ -524,7 +576,41 @@
     min-height: 90px;
   }
 
-  .gs-roulette-wheel {
+  .gs-roulette-wheel-wrap {
     width: min(240px, calc(100vw - 88px), calc(100vh - 420px));
+  }
+}
+
+@media (max-height: 920px) {
+  .gs-overlay {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .gs-game-shell {
+    padding: 14px;
+  }
+
+  .gs-blackjack-hands {
+    gap: 6px;
+    margin: 12px 0 8px;
+  }
+
+  .gs-hand-block {
+    padding: 10px;
+  }
+
+  .gs-card-face {
+    width: 60px;
+    min-height: 82px;
+    padding: 7px;
+  }
+
+  .gs-card-rank {
+    font-size: 14px;
+  }
+
+  .gs-card-suit {
+    font-size: 17px;
   }
 }

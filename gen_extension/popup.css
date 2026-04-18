@@ -123,6 +123,7 @@ h2 {
 }
 
 .interval-grid,
+.field-stack,
 .stats-grid,
 .button-row {
   display: grid;
@@ -134,12 +135,14 @@ h2 {
 }
 
 .interval-grid label,
+.field-stack label,
 .stat-card {
   display: grid;
   gap: 6px;
 }
 
 .interval-grid span,
+.field-stack span,
 .stat-card span {
   color: var(--muted);
   font-size: 12px;
@@ -155,6 +158,11 @@ input[type="number"] {
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
+}
+
+input[type="number"]:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .button-row {

@@ -4,14 +4,17 @@
   }
 
   const STORAGE_KEYS = {
-    settings: "gambleSlopRedditSettings",
-    state: "gambleSlopRedditState"
+    settings: "gambleitRedditSettings",
+    state: "gambleitRedditState"
   };
 
   const DEFAULT_SETTINGS = {
     enabled: true,
     minInterval: 3,
-    maxInterval: 5
+    maxInterval: 5,
+    requireWinToContinue: false,
+    lockoutEnabled: false,
+    lockoutDurationMinutes: 60
   };
 
   const DEFAULT_STATE = {
@@ -22,8 +25,14 @@
     highestStreak: 0,
     attentionDebt: 0,
     houseEdge: 88,
-    nextInterruptionCountdown: null
+    nextInterruptionCountdown: null,
+    siteLockedUntil: null,
+    siteLockReason: ""
   };
+  const POST_INTERVAL_MAX = 100;
+  const LOCKOUT_DURATION_MAX_MINUTES = 1440;
+  const LOCK_RECOVERY_CHIPS = DEFAULT_STATE.chips;
+  const ROULETTE_SPIN_DURATION = 3200;
 
   const SLOT_ASSET_EXTENSIONS = ["png", "jpg", "jpeg", "webp"];
   const slotSymbols = [
@@ -77,6 +86,7 @@
   let currentBlackjack = null;
   let overlayOpen = false;
   let currentTheme = "light";
+  let lockReleaseTimer = null;
   const observedPosts = new WeakSet();
   const seenPostIds = new Set();
 
@@ -103,6 +113,7 @@
     applyTheme(detectTheme());
     updateUi();
     bindEvents();
+    syncSiteLockState();
     scanPosts();
     installObservers();
     queueStateSave();
@@ -110,7 +121,7 @@
 
   function buildUi() {
     const host = document.createElement("div");
-    host.id = "gamble-slop-extension-root";
+    host.id = "gambleit-extension-root";
     document.documentElement.appendChild(host);
 
     const shadowRoot = host.attachShadow({ mode: "open" });
@@ -172,6 +183,7 @@
       launcherMeta: shadowRoot.getElementById("gsLauncherMeta"),
       toast: shadowRoot.getElementById("gsToast"),
       overlay: shadowRoot.getElementById("gsOverlay"),
+      modal: shadowRoot.querySelector(".gs-modal"),
       overlayTitle: shadowRoot.getElementById("gsOverlayTitle"),
       overlayCopy: shadowRoot.getElementById("gsOverlayCopy"),
       overlayStatus: shadowRoot.getElementById("gsOverlayStatus"),
@@ -250,7 +262,11 @@
   }
 
   function handleLauncherClick() {
-    const nextUp = settings.enabled ? `Next interruption in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}.` : "GambleSlop is paused.";
+    const nextUp = isSiteLocked()
+      ? `Reddit is locked until ${formatUnlockTime(state.siteLockedUntil)}.`
+      : settings.enabled
+        ? `Next interruption in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}.`
+        : "Gambleit is paused.";
     showToast(`CasinoMod status: ${formatNumber(state.chips)} chips, ${formatNumber(state.postsConsumed)} posts seen. ${nextUp}`);
   }
 
@@ -274,7 +290,7 @@
   }
 
   function scanPosts() {
-    if (!settings.enabled) {
+    if (!settings.enabled || isSiteLocked()) {
       return;
     }
 
@@ -300,7 +316,7 @@
         return;
       }
 
-      if (element.closest("#gamble-slop-extension-root")) {
+      if (element.closest("#gambleit-extension-root")) {
         return;
       }
 
@@ -369,7 +385,7 @@
   }
 
   function handlePostVisibility(entries) {
-    if (!settings.enabled || overlayOpen) {
+    if (!settings.enabled || overlayOpen || isSiteLocked()) {
       return;
     }
 
@@ -404,6 +420,11 @@
   }
 
   function triggerInterruption(community) {
+    if (!settings.enabled || isSiteLocked()) {
+      syncSiteLockState();
+      return;
+    }
+
     overlayOpen = true;
     state.interruptions += 1;
     state.currentStreak = 0;
@@ -419,6 +440,7 @@
     ui.overlayCopy.textContent = `This ${community} thread is temporarily hidden behind a CasinoMod engagement checkpoint. Play ${currentGame.title.toLowerCase()} to keep scrolling.`;
     ui.overlayStatus.textContent = currentGame.status;
     ui.gameMount.innerHTML = currentGame.render();
+    ui.modal.scrollTop = 0;
 
     document.documentElement.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
@@ -444,12 +466,179 @@
     ui.overlay.setAttribute("aria-hidden", "true");
     ui.overlayStatus.textContent = "The thread is locked until you play.";
     ui.gameMount.innerHTML = "";
+    ui.modal.scrollTop = 0;
 
     document.documentElement.style.overflow = "";
     document.body.style.overflow = "";
 
     updateUi();
     queueStateSave();
+  }
+
+  function isSiteLocked() {
+    return Number.isFinite(state.siteLockedUntil) && state.siteLockedUntil > Date.now();
+  }
+
+  function syncSiteLockState() {
+    clearLockReleaseTimer();
+
+    if (!Number.isFinite(state.siteLockedUntil)) {
+      state.siteLockedUntil = null;
+    }
+
+    if (!state.siteLockedUntil) {
+      if (currentGame?.kind === "lockout") {
+        hideOverlayShell();
+      }
+      updateUi();
+      return;
+    }
+
+    if (!settings.lockoutEnabled) {
+      releaseSiteLock("Token lockout disabled. Reddit reopened for testing.");
+      return;
+    }
+
+    if (state.siteLockedUntil <= Date.now()) {
+      releaseSiteLock("Cooldown complete. CasinoMod begrudgingly restored your chips.");
+      return;
+    }
+
+    if (!settings.enabled) {
+      hideOverlayShell();
+      updateUi();
+      return;
+    }
+
+    showSiteLock();
+    scheduleSiteLockRelease();
+    updateUi();
+  }
+
+  function engageSiteLock(reason) {
+    if (!settings.lockoutEnabled) {
+      return false;
+    }
+
+    const durationMs = settings.lockoutDurationMinutes * 60 * 1000;
+    state.chips = 0;
+    state.currentStreak = 0;
+    state.siteLockedUntil = Date.now() + durationMs;
+    state.siteLockReason = reason;
+    state.nextInterruptionCountdown = randomInterval();
+
+    showSiteLock();
+    scheduleSiteLockRelease();
+    updateUi();
+    queueStateSave();
+    playTone(160, 0.18, "sawtooth", 0.05);
+    return true;
+  }
+
+  function releaseSiteLock(message) {
+    const wasLocked = Boolean(state.siteLockedUntil);
+    clearLockReleaseTimer();
+    state.siteLockedUntil = null;
+    state.siteLockReason = "";
+    state.nextInterruptionCountdown = randomInterval();
+    state.chips = Math.max(state.chips, LOCK_RECOVERY_CHIPS);
+
+    if (currentGame?.kind === "lockout" || overlayOpen) {
+      hideOverlayShell();
+    }
+
+    if (wasLocked && message) {
+      showToast(message);
+    }
+
+    updateUi();
+    queueStateSave();
+    scanPosts();
+  }
+
+  function showSiteLock() {
+    overlayOpen = true;
+    currentGame = {
+      kind: "lockout",
+      locked: true,
+      title: "CasinoMod Timeout"
+    };
+    rouletteChoice = null;
+    currentBlackjack = null;
+
+    ui.overlay.classList.remove("gs-hidden");
+    ui.overlay.setAttribute("aria-hidden", "false");
+    ui.continueButton.classList.add("gs-hidden");
+    ui.overlayTitle.textContent = "Karma Bankruptcy";
+    ui.overlayCopy.textContent = `You ran out of karma chips. Reddit is locked until ${formatUnlockTime(state.siteLockedUntil)}.`;
+    ui.overlayStatus.textContent = "CasinoMod imposed a cooldown. The thread can wait.";
+    ui.gameMount.innerHTML = renderSiteLockMarkup();
+    ui.modal.scrollTop = 0;
+
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+  }
+
+  function renderSiteLockMarkup() {
+    const unlockTime = formatUnlockTime(state.siteLockedUntil);
+    const reason = state.siteLockReason || "You tried to keep gambling after the chips were gone.";
+
+    return `
+      <div class="gs-lockout-shell">
+        <div class="gs-game-head">
+          <div>
+            <h3 class="gs-game-title">Reddit is cooling off.</h3>
+            <p class="gs-game-subtitle">${reason}</p>
+          </div>
+          <div class="gs-mini-scoreboard">
+            <span class="gs-mini-chip">Unlocks at ${unlockTime}</span>
+            <span class="gs-mini-chip">Recovery stack: ${formatNumber(LOCK_RECOVERY_CHIPS)} chips</span>
+          </div>
+        </div>
+
+        <div class="gs-lockout-card">
+          <p class="gs-lockout-kicker">Site Lock Active</p>
+          <p class="gs-lockout-message">CasinoMod will reopen Reddit after the timeout and reload your bankroll.</p>
+          <p class="gs-game-note">Disable this behavior anytime from the extension popup while we test.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function scheduleSiteLockRelease() {
+    clearLockReleaseTimer();
+
+    if (!isSiteLocked()) {
+      return;
+    }
+
+    lockReleaseTimer = window.setTimeout(() => {
+      releaseSiteLock("Cooldown complete. CasinoMod begrudgingly restored your chips.");
+    }, Math.max(0, state.siteLockedUntil - Date.now()));
+  }
+
+  function clearLockReleaseTimer() {
+    if (!lockReleaseTimer) {
+      return;
+    }
+
+    window.clearTimeout(lockReleaseTimer);
+    lockReleaseTimer = null;
+  }
+
+  function hideOverlayShell() {
+    overlayOpen = false;
+    currentGame = null;
+    rouletteChoice = null;
+    currentBlackjack = null;
+    ui.overlay.classList.add("gs-hidden");
+    ui.overlay.setAttribute("aria-hidden", "true");
+    ui.continueButton.classList.add("gs-hidden");
+    ui.overlayStatus.textContent = "The thread is locked until you play.";
+    ui.gameMount.innerHTML = "";
+    ui.modal.scrollTop = 0;
+    document.documentElement.style.overflow = "";
+    document.body.style.overflow = "";
   }
 
   function handleGameAction(event) {
@@ -481,6 +670,7 @@
       title: "Karma Slot Gate",
       status: "Spin once to reopen the thread. CasinoMod marked this as a quality filter.",
       locked: true,
+      waitingForWin: false,
       bet: 120,
       render() {
         return `
@@ -516,7 +706,9 @@
       return;
     }
 
-    ensureChips(currentGame.bet);
+    if (!ensureChips(currentGame.bet)) {
+      return;
+    }
     adjustChips(-currentGame.bet);
     ui.overlayStatus.textContent = "Reels spinning. Comment quality unchanged.";
 
@@ -539,11 +731,29 @@
       });
 
       adjustChips(outcome.delta);
+      const qualifiesForUnlock = settings.requireWinToContinue
+        ? outcome.qualifiesForUnlock !== false && outcome.won
+        : outcome.won;
+      const attemptMessage = !qualifiesForUnlock && settings.requireWinToContinue
+        ? outcome.retryMessage || "No match. CasinoMod requires a winning line before Reddit reopens."
+        : outcome.message;
+      const attemptDetail = !qualifiesForUnlock && settings.requireWinToContinue
+        ? outcome.retryDetail || "No match. The thread stays locked until you hit a winning line."
+        : outcome.detail;
       const note = ui.shadowRoot.getElementById("gsSlotsNote");
       if (note) {
-        note.textContent = outcome.detail;
+        note.textContent = attemptDetail;
       }
-      resolveCurrentGame(outcome.message, outcome.won ? "win" : "lose");
+      if (!qualifiesForUnlock && settings.requireWinToContinue) {
+        handleNonWinningAttempt(
+          attemptMessage,
+          outcome.retryTone || (outcome.won ? "neutral" : "lose"),
+          "Spin again and land a real winning line to get back to Reddit."
+        );
+        return;
+      }
+
+      resolveCurrentGame(attemptMessage, outcome.won ? "win" : "lose");
     }, 1400);
   }
 
@@ -555,6 +765,7 @@
         reels: [getSlotSymbol("silver"), getSlotSymbol("silver"), getSlotSymbol("silver")],
         delta: 720,
         won: true,
+        qualifiesForUnlock: true,
         message: "Jackpot. CasinoMod showered you with premium-grade fake silver.",
         detail: "You hit the all-silver line and immediately learned the wrong lesson."
       };
@@ -565,6 +776,7 @@
         reels: [getSlotSymbol("gold"), getSlotSymbol("gold"), getSlotSymbol("up")],
         delta: 160,
         won: true,
+        qualifiesForUnlock: true,
         message: "Small win. Enough chips to keep you confidently online.",
         detail: "You won just enough to believe the system might love you back."
       };
@@ -575,8 +787,12 @@
         reels: [getSlotSymbol("mod"), getSlotSymbol("mod"), getSlotSymbol("down")],
         delta: 60,
         won: true,
+        qualifiesForUnlock: false,
         message: "Tiny payout. A suspiciously effective amount of encouragement.",
-        detail: "CasinoMod rewarded you for compliance and would like you to internalize that."
+        detail: "CasinoMod rewarded you for compliance and would like you to internalize that.",
+        retryMessage: "Tiny payout. Chips awarded, but CasinoMod still wants a real winning line.",
+        retryDetail: "That combo pays out a little, but it does not unlock Reddit while Win To Continue is enabled.",
+        retryTone: "neutral"
       };
     }
 
@@ -584,8 +800,12 @@
       reels: sampleLooseSlots(),
       delta: 0,
       won: false,
+      qualifiesForUnlock: false,
       message: "No match. The thread unlocks anyway because friction was the real product.",
-      detail: "Losing still keeps you here, which feels like the entire thesis."
+      detail: "Losing still keeps you here, which feels like the entire thesis.",
+      retryMessage: "No match. CasinoMod requires a winning line before Reddit reopens.",
+      retryDetail: "No match. The thread stays locked until you hit a winning line.",
+      retryTone: "lose"
     };
   }
 
@@ -650,6 +870,7 @@
       title: "Award Roulette",
       status: "Pick a color, spin once, and call it engagement.",
       locked: true,
+      waitingForWin: false,
       bet: 150,
       spinning: false,
       render() {
@@ -671,7 +892,10 @@
             <button class="gs-choice" type="button" data-action="roulette-choose" data-choice="green">Bet Green</button>
           </div>
 
-          <div class="gs-roulette-wheel" id="gsRouletteWheel" aria-hidden="true"></div>
+          <div class="gs-roulette-wheel-wrap" aria-hidden="true">
+            <div class="gs-roulette-pointer"></div>
+            <div class="gs-roulette-wheel" id="gsRouletteWheel"></div>
+          </div>
 
           <p class="gs-game-note" id="gsRouletteNote">Choose a color before the thread lets you back into the pile-on.</p>
 
@@ -706,7 +930,9 @@
       return;
     }
 
-    ensureChips(currentGame.bet);
+    if (!ensureChips(currentGame.bet)) {
+      return;
+    }
     adjustChips(-currentGame.bet);
 
     const resultIndex = weightedRouletteIndex();
@@ -718,7 +944,7 @@
 
     if (wheel) {
       currentGame.spinning = true;
-      wheel.style.transform = `rotate(${turns * 360 + offset}deg)`;
+      spinRouletteWheel(wheel, turns * 360 + offset);
     }
 
     ui.overlayStatus.textContent = "Wheel spinning. Thread culture recalibrating.";
@@ -743,8 +969,12 @@
         note.textContent = `${message} You bet ${rouletteChoice}.`;
       }
       currentGame.spinning = false;
+      if (tone !== "win" && settings.requireWinToContinue) {
+        handleNonWinningAttempt(message, tone, "That spin was a brick. Win a round of roulette to return to Reddit.");
+        return;
+      }
       resolveCurrentGame(message, tone);
-    }, 3300);
+    }, ROULETTE_SPIN_DURATION + 100);
   }
 
   function weightedRouletteIndex() {
@@ -761,19 +991,55 @@
     return randomInt(0, rouletteSegments.length - 1);
   }
 
-  function buildBlackjackGame() {
+  function spinRouletteWheel(wheel, targetDegrees) {
+    const animeApi = window.anime;
+
+    if (animeApi?.remove && animeApi?.animate) {
+      animeApi.remove(wheel);
+      wheel.style.transition = "none";
+      wheel.style.transform = "rotate(0deg)";
+      void wheel.offsetWidth;
+
+      animeApi.animate(wheel, {
+        rotate: ["0deg", `${targetDegrees}deg`],
+        duration: ROULETTE_SPIN_DURATION,
+        ease: "out(4)"
+      });
+      return;
+    }
+
+    wheel.style.transition = "none";
+    wheel.style.transform = "rotate(0deg)";
+    void wheel.offsetWidth;
+
+    window.requestAnimationFrame(() => {
+      wheel.style.transition = `transform ${ROULETTE_SPIN_DURATION}ms cubic-bezier(0.11, 0.72, 0.08, 1)`;
+      wheel.style.transform = `rotate(${targetDegrees}deg)`;
+    });
+  }
+
+  function resetBlackjackRound() {
     currentBlackjack = {
       playerCards: [drawCard(), drawCard()],
       dealerCards: [drawCard(), drawCard()],
       resolved: false,
-      bet: 180
+      bet: 180,
+      betApplied: false,
+      resultTone: null,
+      resultMessage: "",
+      mustReplay: false
     };
+  }
+
+  function buildBlackjackGame() {
+    resetBlackjackRound();
 
     return {
       kind: "blackjack",
       title: "Thread Lock Appeal",
       status: "Beat the dealer or do not. CasinoMod simply wants a hand played before you re-enter the thread.",
       locked: true,
+      waitingForWin: false,
       render() {
         return renderBlackjack();
       }
@@ -785,6 +1051,20 @@
     const dealerValue = currentBlackjack.resolved
       ? scoreHand(currentBlackjack.dealerCards)
       : scoreHand([currentBlackjack.dealerCards[0]]);
+    const requiresReplay = currentBlackjack.mustReplay && settings.requireWinToContinue;
+    const noteText = currentBlackjack.resultMessage
+      ? requiresReplay
+        ? `${currentBlackjack.resultMessage} Win a hand to return to Reddit.`
+        : currentBlackjack.resultMessage
+      : currentBlackjack.resolved
+        ? "Hand resolved. The thread is waiting with all the same bad takes."
+        : "Hit if you trust chaos. Stand if you trust slightly slower chaos.";
+    const actionMarkup = requiresReplay
+      ? `<button class="gs-primary" type="button" data-action="blackjack-redeal">Deal Another Hand</button>`
+      : `
+          <button class="gs-button" type="button" data-action="blackjack-hit" ${currentBlackjack.resolved ? "disabled" : ""}>Hit</button>
+          <button class="gs-primary" type="button" data-action="blackjack-stand" ${currentBlackjack.resolved ? "disabled" : ""}>Stand</button>
+        `;
 
     return `
       <div class="gs-game-head">
@@ -809,26 +1089,38 @@
         </div>
       </div>
 
-      <p class="gs-game-note" id="gsBlackjackNote">${
-        currentBlackjack.resolved
-          ? "Hand resolved. The thread is waiting with all the same bad takes."
-          : "Hit if you trust chaos. Stand if you trust slightly slower chaos."
-      }</p>
+      <p class="gs-game-note" id="gsBlackjackNote">${noteText}</p>
 
       <div class="gs-game-actions">
-        <button class="gs-button" type="button" data-action="blackjack-hit" ${currentBlackjack.resolved ? "disabled" : ""}>Hit</button>
-        <button class="gs-primary" type="button" data-action="blackjack-stand" ${currentBlackjack.resolved ? "disabled" : ""}>Stand</button>
+        ${actionMarkup}
       </div>
     `;
   }
 
   function handleBlackjackAction(action) {
-    if (!currentBlackjack || currentBlackjack.resolved || !currentGame?.locked) {
+    if (!currentBlackjack || !currentGame?.locked) {
+      return;
+    }
+
+    if (action === "blackjack-redeal") {
+      if (!currentBlackjack.mustReplay) {
+        return;
+      }
+
+      resetBlackjackRound();
+      ui.gameMount.innerHTML = renderBlackjack();
+      ui.overlayStatus.textContent = "New hand dealt. Win to return to Reddit.";
+      return;
+    }
+
+    if (currentBlackjack.resolved) {
       return;
     }
 
     if (!currentBlackjack.betApplied) {
-      ensureChips(currentBlackjack.bet);
+      if (!ensureChips(currentBlackjack.bet)) {
+        return;
+      }
       adjustChips(-currentBlackjack.bet);
       currentBlackjack.betApplied = true;
     }
@@ -865,7 +1157,9 @@
     let message = "";
 
     if (playerScore > 21) {
-      message = `Bust at ${playerScore}. CasinoMod denied your appeal and reopened the thread anyway.`;
+      message = settings.requireWinToContinue
+        ? `Bust at ${playerScore}. CasinoMod denied your appeal.`
+        : `Bust at ${playerScore}. CasinoMod denied your appeal and reopened the thread anyway.`;
     } else if (dealerScore > 21 || playerScore > dealerScore) {
       delta = 360;
       tone = "win";
@@ -873,16 +1167,30 @@
     } else if (playerScore === dealerScore) {
       delta = 180;
       tone = "neutral";
-      message = `Push at ${playerScore}. CasinoMod refunded your bet for optics.`;
+      message = settings.requireWinToContinue
+        ? `Push at ${playerScore}. CasinoMod refunded your bet, but still wants a winning hand.`
+        : `Push at ${playerScore}. CasinoMod refunded your bet for optics.`;
     } else {
       message = `CasinoMod wins ${dealerScore} to ${playerScore}. The thread remains spiritually compromised.`;
     }
 
     adjustChips(delta);
+
+    currentBlackjack.resultTone = tone;
+    currentBlackjack.resultMessage = message;
+    currentBlackjack.mustReplay = settings.requireWinToContinue && tone !== "win";
+
+    if (currentBlackjack.mustReplay) {
+      ui.gameMount.innerHTML = renderBlackjack();
+      handleNonWinningAttempt(message, tone, "Blackjack still owns the thread. Win a hand to get back to Reddit.");
+      return;
+    }
+
     const note = ui.shadowRoot.getElementById("gsBlackjackNote");
     if (note) {
       note.textContent = message;
     }
+
     resolveCurrentGame(message, tone);
   }
 
@@ -892,10 +1200,12 @@
     }
 
     currentGame.locked = false;
+    disableResolvedGameControls();
     ui.overlayStatus.textContent = message;
     ui.continueButton.classList.remove("gs-hidden");
     updateUi();
     queueStateSave();
+    revealContinueButton();
 
     if (tone === "win") {
       playTone(620, 0.12, "triangle", 0.045);
@@ -905,6 +1215,34 @@
     } else {
       playTone(220, 0.14, "sawtooth", 0.04);
     }
+  }
+
+  function disableResolvedGameControls() {
+    if (!ui?.gameMount) {
+      return;
+    }
+
+    [...ui.gameMount.querySelectorAll("button[data-action]")].forEach((control) => {
+      control.disabled = true;
+    });
+  }
+
+  function revealContinueButton() {
+    if (!ui?.continueButton || !ui?.modal) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      ui.modal.scrollTo({
+        top: ui.modal.scrollHeight,
+        behavior: "smooth"
+      });
+      ui.continueButton.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest"
+      });
+    });
   }
 
   function updateUi() {
@@ -1182,6 +1520,191 @@
       ...DEFAULT_STATE,
       ...(nextState || {})
     };
+  }
+
+  function resolveCurrentGame(message, tone) {
+    if (!currentGame) {
+      return;
+    }
+
+    if (settings.lockoutEnabled && state.chips <= 0) {
+      engageSiteLock("Your bankroll hit zero. Reddit is locked for a cooldown.");
+      return;
+    }
+
+    currentGame.locked = false;
+    currentGame.waitingForWin = false;
+    disableResolvedGameControls();
+    ui.overlayStatus.textContent = message;
+    ui.continueButton.classList.remove("gs-hidden");
+    updateUi();
+    queueStateSave();
+    revealContinueButton();
+    playOutcomeTone(tone);
+  }
+
+  function handleNonWinningAttempt(message, tone, retryMessage) {
+    if (settings.lockoutEnabled && state.chips <= 0) {
+      engageSiteLock("You ran out of chips before earning a winning result.");
+      return;
+    }
+
+    currentGame.locked = true;
+    currentGame.waitingForWin = true;
+    ui.continueButton.classList.add("gs-hidden");
+    ui.overlayStatus.textContent = `${message} ${retryMessage}`;
+    updateUi();
+    queueStateSave();
+    playOutcomeTone(tone);
+    showToast(retryMessage);
+  }
+
+  function playOutcomeTone(tone) {
+    if (tone === "win") {
+      playTone(620, 0.12, "triangle", 0.045);
+      window.setTimeout(() => playTone(820, 0.16, "triangle", 0.035), 90);
+    } else if (tone === "neutral") {
+      playTone(480, 0.1, "triangle", 0.03);
+    } else {
+      playTone(220, 0.14, "sawtooth", 0.04);
+    }
+  }
+
+  function updateUi() {
+    if (!ui) {
+      return;
+    }
+
+    applyTheme(currentTheme);
+    ui.overlayChips.textContent = formatNumber(state.chips);
+    ui.postsPill.textContent = `${formatNumber(state.postsConsumed)} posts seen`;
+    ui.streakPill.textContent = `Best streak: ${formatNumber(state.highestStreak)}`;
+    ui.housePill.textContent = `House edge: ${state.houseEdge}%`;
+
+    if (!settings.enabled) {
+      ui.launcher.querySelector(".gs-launcher-dot").style.background = "#c8ccd0";
+      ui.launcherMeta.textContent = "Paused from the extension popup.";
+      return;
+    }
+
+    if (isSiteLocked()) {
+      ui.launcher.querySelector(".gs-launcher-dot").style.background = "#ff4500";
+      ui.launcherMeta.textContent = `Reddit locked until ${formatUnlockTime(state.siteLockedUntil)}`;
+      return;
+    }
+
+    ui.launcher.querySelector(".gs-launcher-dot").style.background = "#46a758";
+    ui.launcherMeta.textContent = `${formatNumber(state.chips)} chips | next in ${state.nextInterruptionCountdown} post${state.nextInterruptionCountdown === 1 ? "" : "s"}`;
+  }
+
+  function ensureChips(required) {
+    if (state.chips >= required) {
+      return true;
+    }
+
+    if (engageSiteLock("You ran out of karma chips and the site is now in cooldown.")) {
+      return false;
+    }
+
+    const bailout = 900;
+    state.chips += bailout;
+    state.attentionDebt += bailout;
+    appendLog(`CasinoMod issued a ${formatNumber(bailout)} karma-credit bailout.`);
+    showToast("CasinoMod extended a karma-credit bailout. Disturbingly generous.");
+    updateUi();
+    queueStateSave();
+    return true;
+  }
+
+  function handleStorageChange(changes, areaName) {
+    if (areaName !== "local") {
+      return;
+    }
+
+    if (changes[STORAGE_KEYS.settings]?.newValue) {
+      settings = normalizeSettings(changes[STORAGE_KEYS.settings].newValue);
+
+      if (!settings.enabled && overlayOpen && currentGame?.kind !== "lockout") {
+        hideOverlayShell();
+      }
+
+      if (!settings.requireWinToContinue && overlayOpen && currentGame?.waitingForWin) {
+        currentGame.locked = false;
+        currentGame.waitingForWin = false;
+        if (currentBlackjack?.mustReplay) {
+          currentBlackjack.mustReplay = false;
+          ui.gameMount.innerHTML = renderBlackjack();
+        }
+        disableResolvedGameControls();
+        ui.overlayStatus.textContent = "Win requirement disabled. You can return to Reddit.";
+        ui.continueButton.classList.remove("gs-hidden");
+        revealContinueButton();
+      }
+
+      if (!Number.isFinite(state.nextInterruptionCountdown)) {
+        state.nextInterruptionCountdown = randomInterval();
+      }
+
+      scheduleThemeRefresh();
+      observeThemeTargets();
+      syncSiteLockState();
+      updateUi();
+      scanPosts();
+    }
+
+    if (changes[STORAGE_KEYS.state]?.newValue) {
+      state = normalizeState(changes[STORAGE_KEYS.state].newValue);
+      if (!Number.isFinite(state.nextInterruptionCountdown)) {
+        state.nextInterruptionCountdown = randomInterval();
+      }
+      scheduleThemeRefresh();
+      syncSiteLockState();
+      updateUi();
+    }
+  }
+
+  function normalizeSettings(nextSettings) {
+    const merged = { ...DEFAULT_SETTINGS, ...(nextSettings || {}) };
+    const minInterval = clampInteger(merged.minInterval, 1, POST_INTERVAL_MAX, DEFAULT_SETTINGS.minInterval);
+    const maxInterval = clampInteger(merged.maxInterval, 1, POST_INTERVAL_MAX, DEFAULT_SETTINGS.maxInterval);
+
+    return {
+      enabled: Boolean(merged.enabled),
+      minInterval: Math.min(minInterval, maxInterval),
+      maxInterval: Math.max(minInterval, maxInterval),
+      requireWinToContinue: Boolean(merged.requireWinToContinue),
+      lockoutEnabled: Boolean(merged.lockoutEnabled),
+      lockoutDurationMinutes: clampInteger(
+        merged.lockoutDurationMinutes,
+        1,
+        LOCKOUT_DURATION_MAX_MINUTES,
+        DEFAULT_SETTINGS.lockoutDurationMinutes
+      )
+    };
+  }
+
+  function normalizeState(nextState) {
+    const normalized = {
+      ...DEFAULT_STATE,
+      ...(nextState || {})
+    };
+
+    normalized.siteLockedUntil = Number.isFinite(Number(normalized.siteLockedUntil))
+      ? Number(normalized.siteLockedUntil)
+      : null;
+    normalized.siteLockReason = typeof normalized.siteLockReason === "string" ? normalized.siteLockReason : "";
+    return normalized;
+  }
+
+  function formatUnlockTime(timestamp) {
+    if (!Number.isFinite(timestamp)) {
+      return "soon";
+    }
+
+    return new Date(timestamp).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit"
+    });
   }
 
   function queueStateSave() {

@@ -14,5 +14,5 @@ Expected base filenames:
 Notes:
 
 - The loader tries these file types in order: `.png`, `.jpg`, `.jpeg`, `.webp`
-- If a file is missing, GambleSlop falls back to the text label for that symbol.
+- If a file is missing, Gambleit falls back to the text label for that symbol.
 - If you want different symbol names or additional symbols, update the slot symbol config in `gen_extension/content.js`.

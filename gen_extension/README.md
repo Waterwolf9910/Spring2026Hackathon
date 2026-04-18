@@ -1,6 +1,6 @@
-# GambleSlop
+# Gambleit
 
-GambleSlop is a satirical Chrome/Edge extension that remixes Reddit doomscrolling with casino-game interruptions.
+Gambleit is a satirical Chrome/Edge extension that remixes Reddit doomscrolling with casino-game interruptions.
 
 The live product now lives in [`extension/`](./extension/).
 
