@@ -97,13 +97,16 @@
 .gs-overlay {
   position: fixed;
   inset: 0;
-  display: grid;
+  /* display: grid;
   justify-items: center;
-  align-items: start;
+  align-items: start; */
   padding: 24px 16px;
   background: var(--gs-overlay);
   pointer-events: auto;
   overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .gs-hidden {
@@ -731,4 +734,9 @@
   .gs-card-suit {
     font-size: 17px;
   }
+
+}
+
+#gsContinueButton {
+    margin-top: 16px;
 }
